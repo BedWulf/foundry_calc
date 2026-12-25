@@ -115,6 +115,9 @@ def audit_calculation_sources(project: Any, melting_summary: Mapping | None = No
     elif str(melting.get("furnace_id", "")).startswith("VPZh-"):
         errors.append("Вагранка ВПЖ. Уточните по паспорту, к чему относится т/ч "
                       "в карточке печи (завалка или жидкий металл)")
+    if str(melting.get("furnace_type", "")).startswith("cupola"):
+        errors.append("Вагранка. Нужен диапазон непрерывной выдачи и график приёма "
+                      "металла при смене партий и остановках формовки")
     if melting:
         name = melting.get("furnace_name") or melting.get("model_designation")
         if not isinstance(name, str) or not name.strip():

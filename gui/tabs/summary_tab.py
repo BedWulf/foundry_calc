@@ -331,7 +331,7 @@ class SummaryTab(QWidget):
 
         messages = list(r.warnings)
         self.capacity_table.setRowCount(len(r.capacity_rows))
-        status_labels = {"ok": "По году достаточно",
+        status_labels = {"ok": "В пределах",
                          "deficit": "ДЕФИЦИТ", "unknown": "Не проверено"}
         for i, cap in enumerate(r.capacity_rows):
             demand = cap.get("demand")
@@ -379,9 +379,9 @@ class SummaryTab(QWidget):
                 text = f"{val:.2f}" if isinstance(val, float) else str(val)
                 self.pouring_table.setItem(i, j, QTableWidgetItem(text))
         self.pouring_table.resizeRowsToContents()
-        from core.line_pace import pace_text
+        from core.line_pace import pace_text, flow_text
         pace = r.pouring_schedule.get("pace") or {}
-        self.pace_label.setText(pace_text(pace))
+        self.pace_label.setText(pace_text(pace) + "\n" + flow_text(pace))
         self.pace_table.setRowCount(len(pace.get("rows", [])))
         for i, b in enumerate(pace.get("rows", [])):
             values = [b["name"], f"{b['demand_t_h']:.3f}", f"{b['furnace_limit']:.2f}",

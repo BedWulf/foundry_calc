@@ -18,7 +18,7 @@ from core.casting_audit import audit_castings, audit_casting_technology
 from core.casting_item import CastingItem
 from core.shift_capacity import calculate_shift_stress
 from core.engineering_readiness import audit_calculation_sources, audit_line_and_transport
-from core.line_pace import check_pace, pace_text
+from core.line_pace import check_pace, pace_text, flow_text
 
 # ----------------------------------------------------------------------
 # Константы оформления экспорта (палитра приложения; для Excel — hex)
@@ -440,6 +440,17 @@ def build_summary(summaries: Dict[str, Dict[str, Any]],
                 demand=pace["fastest_hours"], capacity=pace["allowed"], unit="ч/год",
                 status="ok" if pace["fits"] else "deficit",
                 note="Наибольший общий темп по линии, плавке и целым формам в ковше"))
+            res.capacity_rows.append(dict(
+                department="Формовка", stream="Проверяемый темп во время выпуска",
+                demand=pace["target"], capacity=pace["upper"], unit="форм/ч",
+                status="ok" if pace["target_hours"] is not None else "deficit",
+                note="Сопоставление по часовым мощностям без проверки фонда"))
+            if pace["target_hours"] is not None:
+                res.capacity_rows.append(dict(
+                    department="Формовка", stream="Время при проверяемом темпе",
+                    demand=pace["target_hours"], capacity=pace["allowed"], unit="ч/год",
+                    status="ok" if pace["target_ok"] else "deficit",
+                    note="Включены переналадки и ожидание по последним рейсам"))
             if not pace["target_ok"]:
                 res.ready = False
                 res.capacity_has_deficit = True
@@ -718,7 +729,8 @@ def export_to_excel(result: SummaryResult, path: Path | str) -> Path:
             schedule.get("rate_basis"), "без подтверждения базы")
         for text, height in [
             (f"Одна линия · {schedule['line_id']} · проверяемый темп {pace['target']:g} форм/ч", 24),
-            (pace_text(pace), 52),
+            (pace_text(pace), 60),
+            (flow_text(pace), 48),
             (f"Печи {basis}. Выдача {schedule['liquid_t_h']:.3f} т/ч. "
              f"Пиковая потребность при проверяемом темпе {pace['peak_t_h']:.3f} т/ч. "
              f"Фонд {pace['allowed']:.2f} ч, переналадки {pace['setup']:.2f} ч.", 32),
@@ -739,16 +751,16 @@ def export_to_excel(result: SummaryResult, path: Path | str) -> Path:
             sheet.cell(sheet.max_row, 1).data_type = "s"
         for i, width in enumerate([32, 13, 15, 13, 13, 18, 24, 21, 17], 1):
             sheet.column_dimensions[get_column_letter(i)].width = width
-            sheet.cell(5, i).fill = fill_panel
-            sheet.cell(5, i).font = f_head
-        for row in sheet.iter_rows(min_row=6, min_col=3, max_col=6):
+            sheet.cell(6, i).fill = fill_panel
+            sheet.cell(6, i).font = f_head
+        for row in sheet.iter_rows(min_row=7, min_col=3, max_col=6):
             for cell in row:
                 cell.number_format = '0.000'
-        sheet.freeze_panes = "B6"
+        sheet.freeze_panes = "B7"
         sheet.sheet_properties.pageSetUpPr.fitToPage = True
         sheet.page_setup.orientation = "landscape"
         sheet.page_setup.fitToWidth = 1
         sheet.page_setup.fitToHeight = 0
-        sheet.print_title_rows = "1:5"
+        sheet.print_title_rows = "1:6"
     wb.save(p)
     return p

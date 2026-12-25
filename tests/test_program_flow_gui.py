@@ -77,6 +77,13 @@ def test_sch25_program_after_opening_and_editing(tmp_path):
         assert pace["target_ok"] and pace["target_hours"] == pytest.approx(3281.67708333)
         assert pace["peak_t_h"] == pytest.approx(12.672)
         assert pace["minimum_working"] == 12
+        win.tabs["molding_tab"]._setup_h.setValue(2.5)
+        check = win.tabs["summary_tab"]._result
+        assert not check.pouring_schedule["pace"]["target_ok"]
+        assert check.pouring_schedule["pace"]["fits"]
+        assert any(c["stream"] == "Время при проверяемом темпе" and
+                   c["status"] == "deficit" for c in check.capacity_rows)
+        win.tabs["molding_tab"]._setup_h.setValue(0)
         melt = win.tabs["melting_tab"]
         assert melt.get_summary()["capacity_liquid_t_h"] == pytest.approx(15.2)
         melt.rate_basis.setCurrentIndex(1)

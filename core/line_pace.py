@@ -76,9 +76,17 @@ def check_pace(schedule, target=0):
                          working_for_rate=_ceil_ratio(rate, cycle, b["per_trip"]),
                          ok=rate <= limit + tol))
     target_hours = duration(rate, working) if rate <= upper + tol else None
+    # При равномерном выпуске это средний расход в пределах партии.
+    # Не путать с мгновенным расходом при заполнении отдельной формы.
+    lowest = min(b["demand_t_h"] for b in rows)
+    peak = max(b["demand_t_h"] for b in rows)
     return dict(target=rate, automatic=not target, lower=lower, upper=upper,
+                margin_h=(allowed - target_hours if target_hours is not None else None),
+                seconds_per_mold=3600 / rate, liquid_capacity=liquid,
+                low_t_h=lowest, min_fraction=lowest/liquid, max_fraction=peak/liquid,
+                max_cycle_by_rate_min=60 * working * min(b["per_trip"] for b in batches) / rate,
                 fits=fits, fastest_hours=fastest_hours, setup=setup, allowed=allowed,
-                peak_t_h=max(b["demand_t_h"] for b in rows),
+                peak_t_h=peak,
                 target_hours=target_hours, minimum_working=minimum,
                 minimum_hours=duration(rate, minimum) if minimum else None,
                 target_ok=target_hours is not None and target_hours <= allowed + tol,
@@ -90,13 +98,24 @@ def pace_text(p):
         return "Общий темп не проверен."
     lower = (f"Нижняя оценка по фонду {p['lower']:.3f} форм/ч без пауз."
              if p["lower"] is not None else "Переналадки занимают весь фонд.")
-    plan = ("Укладывается в фонд" if p["fits"] else "Общего темпа в рамках фонда нет")
+    plan = ("Верхняя граница укладывается в фонд" if p["fits"] else "Общего темпа в рамках фонда нет")
     h = p["target_hours"]
+    balance = "запас" if p["target_ok"] else "дефицит"
     check = ("превышение мощности" if h is None else
-             f"{h:.2f} ч, " + ("в пределах фонда" if p["target_ok"] else "фонд превышен"))
+             f"{h:.2f} ч, {balance} {abs(p['margin_h']):.2f} ч")
     n = p["minimum_working"]
     minimum = (f"Минимум для этого темпа с учётом фонда — {n} рабочих ковшей."
                if n else "Изменения числа ковшей недостаточно.")
     return (f"{lower} Верхняя граница {p['upper']:.3f} форм/ч "
             f"({p['fastest_hours']:.2f} ч). {plan}. "
             f"Проверка {p['target']:g} форм/ч — {check}. {minimum}")
+
+
+def flow_text(p):
+    if not p:
+        return ""
+    return (f"Темп {p['target']:g} форм/ч, такт {p['seconds_per_mold']:.2f} с. "
+            f"Потребность по партиям {p['low_t_h']:.3f}–{p['peak_t_h']:.3f} т/ч "
+            f"({p['min_fraction']:.1%}–{p['max_fraction']:.1%} выдачи парка). "
+            f"Предел оборота ковша по такту {p['max_cycle_by_rate_min']:.2f} мин. "
+            "Проверьте регулирование плавки и приём металла во время пауз.")

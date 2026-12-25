@@ -74,9 +74,17 @@ class TestLinePace(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             book = load_workbook(export_to_excel(SummaryResult(
                 pouring_schedule=schedule), Path(d)/"report.xlsx"))
-            self.assertEqual(book["Единый темп"]["C6"].value, 12)
-            self.assertEqual(book["Единый темп"]["E6"].value, 60)
+            self.assertEqual(book["Единый темп"]["C7"].value, 12)
+            self.assertEqual(book["Единый темп"]["E7"].value, 60)
             book.close()
+
+    def test_flow_and_reserve(self):
+        p = check_pace(self.schedule(11), 64)
+        self.assertAlmostEqual(p["margin_h"], 3.1 - 195 / 64)
+        self.assertAlmostEqual(p["min_fraction"], 64 * .16 / 16)
+        self.assertAlmostEqual(p["max_fraction"], 64 * .2 / 16)
+        self.assertAlmostEqual(p["max_cycle_by_rate_min"], 60 * 11 * 12 / 64)
+        self.assertIsNone(check_pace(self.schedule(), 64)["margin_h"])
 
     def test_rate_basis_applies_to_one_model(self):
         def choose(basis):
