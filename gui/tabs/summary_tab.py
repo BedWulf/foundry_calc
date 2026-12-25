@@ -191,6 +191,23 @@ class SummaryTab(QWidget):
             4, QHeaderView.Stretch)
         shift_layout.addWidget(self.shift_table)
         layout.addWidget(shift_box)
+        group = QGroupBox("Подача по партиям одной линии · часы от начала программы")
+        group.setStyleSheet(GROUP_STYLE)
+        group_layout = QVBoxLayout(group)
+        self.pouring_description = QLabel()
+        self.pouring_description.setWordWrap(True)
+        group_layout.addWidget(self.pouring_description)
+        self.pouring_table = QTableWidget(0, 9)
+        self.pouring_table.setHorizontalHeaderLabels([
+            "Отливка", "Форм", "кг/форму", "Форм/рейс", "Рейсов",
+            "Наладка, ч", "Форм/ч", "Начало, ч", "Конец, ч"])
+        self.pouring_table.setStyleSheet(TABLE_STYLE)
+        self.pouring_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.pouring_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        self.pouring_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.pouring_table.setMinimumHeight(190)
+        group_layout.addWidget(self.pouring_table)
+        layout.addWidget(group)
 
         # ── Предупреждения ─────────────────────────────────────────────
         self.warn_label = QLabel("")
@@ -326,6 +343,17 @@ class SummaryTab(QWidget):
             for j, value in enumerate(row_values):
                 self.shift_table.setItem(i, j, QTableWidgetItem(value))
         self.shift_table.resizeRowsToContents()
+        from core.pouring_schedule import schedule_text
+        self.pouring_description.setText(schedule_text(r.pouring_schedule))
+        batches = r.pouring_schedule.get("rows", [])
+        self.pouring_table.setRowCount(len(batches))
+        for i, b in enumerate(batches):
+            for j, key in enumerate(("name", "molds", "mass_kg", "per_trip", "trips",
+                                     "setup_hours", "molds_h", "start", "end")):
+                val = b[key]
+                text = f"{val:.2f}" if isinstance(val, float) else str(val)
+                self.pouring_table.setItem(i, j, QTableWidgetItem(text))
+        self.pouring_table.resizeRowsToContents()
 
         if r.missing_sections:
             messages.append("Разделы без данных: " + ", ".join(r.missing_sections))

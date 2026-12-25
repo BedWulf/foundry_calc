@@ -361,7 +361,14 @@ def calc_workforce(
     from core.melting.metal_balance import project_balance
     charge = project_balance(project).charge_t
     cap = _extract(melting, ("furnace_capacity_t",), 0.0)
-    if cap <= 0:
+    furnace_type = (melting.get("furnace_type", "") if isinstance(melting, dict)
+                    else getattr(melting, "furnace_type", ""))
+    continuous = str(furnace_type).startswith("cupola")
+    if continuous:
+        cap = 0
+        warnings.append("Вагранка непрерывного действия. Для расчёта лаборантов "
+                        "нужен график отбора проб. Численность неполная")
+    elif cap <= 0:
         warnings.append("Нет ёмкости печи для расчёта числа плавок и лаборантов")
     heats = math.ceil(charge / cap) if cap > 0 else 0
     analyses = heats * ANALYSES_PER_HEAT
@@ -371,7 +378,8 @@ def calc_workforce(
         department="Вспомогательные рабочие",
         profession="Лаборант экспресс-лаборатории",
         per_shift=math.ceil(express_lab / max(shifts, 1)), total=express_lab,
-        formula=f"{heats} плавок·{ANALYSES_PER_HEAT}·{ANALYSIS_LABOR_TIME_H} ч/{t_wr:g}",
+        formula=("Не рассчитано. Нужен график отбора проб" if continuous else
+                 f"{heats} плавок·{ANALYSES_PER_HEAT}·{ANALYSIS_LABOR_TIME_H} ч/{t_wr:g}"),
         kind="aux"))
 
     land_lab = max(math.ceil(output_t * LAND_LAB_WORKERS_PER_TONN), 1)

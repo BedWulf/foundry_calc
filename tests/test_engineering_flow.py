@@ -119,7 +119,7 @@ class TestEngineeringFlow(unittest.TestCase):
             self.assertTrue(row["integrated"])
             self.assertEqual(row["machine_count"], 0)
         self.assertFalse(any(row.model == "1126Б" for row in calc_transport(p).rows))
-        self.assertEqual(calc_transport(p).ladles.cycle_time_h, 137 / 60)
+        self.assertEqual(calc_transport(p).ladles.cycle_time_h, 120 / 60)
         p.castings[0].flask_size_mm = "1100×750×300/300"
         self.assertEqual(calc_sand_prep(p)["volumes"]["sand_mass_tamped_t"], 873)
         p.molding_park_mode = "manual"

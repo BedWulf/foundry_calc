@@ -87,6 +87,7 @@ class SummaryResult:
     capacity_rows: List[Dict[str, Any]] = field(default_factory=list)
     capacity_has_deficit: bool = False
     capacity_unverified: bool = False
+    pouring_schedule: Dict[str, Any] = field(default_factory=dict)
     shift_rows: List[Dict[str, Any]] = field(default_factory=list)
     shift_has_deficit: bool = False
     shift_lines_running: int = 0
@@ -112,6 +113,7 @@ class SummaryResult:
             "capacity_rows": list(self.capacity_rows),
             "capacity_has_deficit": self.capacity_has_deficit,
             "capacity_unverified": self.capacity_unverified,
+            "pouring_schedule": self.pouring_schedule,
             "shift_rows": list(self.shift_rows),
             "shift_has_deficit": self.shift_has_deficit,
             "shift_lines_running": self.shift_lines_running,
@@ -409,6 +411,30 @@ def build_summary(summaries: Dict[str, Dict[str, Any]],
                         res.warnings.append(
                             "СМЕННЫЙ ПИК: " + row.stream +
                             f" — требуется {row.demand:,.2f}, доступно {row.available:,.2f} {row.unit}")
+    if project is not None and "pouring_plan" in mold:
+        from core.pouring_schedule import calculate_schedule, schedule_text
+        res.warnings.extend(note for note in tr.get("notes", [])
+                            if note.startswith("Сохранённый ковш"))
+        try:
+            s = calculate_schedule(mold["pouring_plan"], tr.get("ladles"),
+                                   melt.get("capacity_charge_t_h"), getattr(project, "ugar_pct", None))
+        except (ValueError, ArithmeticError) as exc:
+            res.ready = False
+            res.capacity_unverified = True
+            res.warnings.append(f"Подача по партиям не проверена. {exc}")
+        else:
+            res.pouring_schedule = s
+            res.capacity_rows.append(dict(
+                department="Транспорт", stream="Подача по партиям целых форм",
+                demand=s["hours"], capacity=s["allowed_hours"], unit="ч/год",
+                status="deficit" if s["deficit"] else "ok",
+                note="С учётом неполных рейсов. Не складывать с оценкой по тоннажу"))
+            res.warnings.append(f"Цикл ковша {s['cycle_h'] * 60:g} мин. {s['source']}. "
+                                "Проверьте полезную массу и возможность снижения темпа линии.")
+            if s["deficit"]:
+                res.ready = False
+                res.capacity_has_deficit = True
+                res.warnings.append(schedule_text(s))
     return res
 
 
@@ -624,5 +650,48 @@ def export_to_excel(result: SummaryResult, path: Path | str) -> Path:
     for c, w in enumerate(widths, start=1):
         ws.column_dimensions[get_column_letter(c)].width = w
 
+    schedule = result.pouring_schedule
+    if schedule:
+        for title, count, batches in [
+            ("Подача по партиям", schedule["working"], schedule["rows"]),
+            ("Сравнение парка", schedule["minimum_working"], schedule["comparison_rows"]),
+        ]:
+            if not batches:
+                continue
+            sheet = wb.create_sheet(title)
+            total = batches[-1]["end"]
+            sheet.append([f"{title} · {schedule['line_id']} · {count} рабочих ковшей · "
+                          f"{schedule['trips']} рейсов · {total:.2f} из {schedule['allowed_hours']:.2f} ч"])
+            sheet.append([f"Полезная масса {schedule['payload_t']:g} т, оборот "
+                          f"{schedule['cycle_h']*60:g} мин. {schedule['source']}. "
+                          f"Плавка {schedule['liquid_t_h']:g} т/ч с учётом угара."])
+            sheet.append(["Условные часы с начала программы. Равномерная подача, одна партия "
+                          "на рейс. Темп, температурный режим и маршруты требуют проверки."])
+            sheet.append(["Отливка", "Форм", "кг/форму", "Металл, т", "Форм/рейс",
+                          "Рейсов", "В последнем, форм", "Наладка, ч", "Работа, ч",
+                          "Форм/ч", "Начало, ч", "Конец, ч"])
+            for i in (1, 2, 3):
+                sheet.merge_cells(start_row=i, end_row=i, start_column=1, end_column=12)
+                sheet.row_dimensions[i].height = 23
+            for b in batches:
+                sheet.append([b[k] for k in ("name", "molds", "mass_kg", "metal_t", "per_trip",
+                                             "trips", "last_molds", "setup_hours", "run_hours",
+                                             "molds_h", "start", "end")])
+                sheet.cell(sheet.max_row, 1).data_type = "s"
+            for row in sheet.iter_rows():
+                for cell in row:
+                    if cell.row in (1, 4):
+                        cell.fill = PatternFill("solid", fgColor="163852")
+                        cell.font = Font(bold=True, color="FFFFFF")
+                    elif cell.row > 4 and cell.column in (3, 4, 8, 9, 10, 11, 12):
+                        cell.number_format = '#,##0.00'
+            for i, width in enumerate([34, 11, 13, 14, 14, 12, 22, 14, 13, 11, 13, 13], 1):
+                sheet.column_dimensions[get_column_letter(i)].width = width
+            sheet.freeze_panes = "B5"
+            sheet.sheet_properties.pageSetUpPr.fitToPage = True
+            sheet.page_setup.orientation = "landscape"
+            sheet.page_setup.fitToWidth = 1
+            sheet.page_setup.fitToHeight = 0
+            sheet.print_title_rows = "1:4"
     wb.save(p)
     return p

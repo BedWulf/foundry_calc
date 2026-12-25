@@ -108,6 +108,9 @@ def audit_calculation_sources(project: Any, melting_summary: Mapping | None = No
         ):
             errors.append(f"{grade}: нет подтверждённого источника и условий для {field}")
     melting = melting_summary or {}
+    if str(melting.get("furnace_id", "")).startswith("VPZh-"):
+        errors.append("Вагранка ВПЖ. Уточните по паспорту, к чему относится т/ч "
+                      "в карточке печи (завалка или жидкий металл)")
     if melting:
         name = melting.get("furnace_name") or melting.get("model_designation")
         if not isinstance(name, str) or not name.strip():

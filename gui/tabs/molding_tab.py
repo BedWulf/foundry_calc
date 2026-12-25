@@ -588,6 +588,7 @@ class MoldingTab(QWidget):
         # The per-shift stress test deliberately uses the maximum metal/core
         # consumption among *scheduled jobs on each productive line*.
         # It does not invent a time-sequenced production calendar.
+        from core.pouring_schedule import line_input
         shift_lines: list[dict] = []
         castings = list(getattr(self.project, "castings", []) or [])
         if plan:
@@ -619,6 +620,7 @@ class MoldingTab(QWidget):
             "required_productivity": calc.required_productivity_molds_h if calc else 0.0,
             "line_name": ", ".join(row["name"] for row in park),
             "line_count": count,
+            "pouring_plan": line_input(plan, castings),
             "single_line_allowed_hours": (
                 plan.lines[0].allowed_hours if planned and len(plan.lines) == 1 else None),
             "load_factor": loading,

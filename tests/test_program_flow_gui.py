@@ -53,6 +53,18 @@ def test_sch25_program_after_opening_and_editing(tmp_path):
         assert report.shift_rows[1]["status"] == "deficit"
         assert any(row["status"] == "deficit" and "без буфера" in row["stream"]
                    for row in report.capacity_rows)
+        assert data["transport"]["ladles"]["ladle_id"] == "LADLE-2.5T-D2"
+        assert report.pouring_schedule["trips"] == 15741
+        assert report.pouring_schedule["hours"] == pytest.approx(3935.25)
+        assert win.tabs["summary_tab"].pouring_table.rowCount() == 10
+        transport = win.tabs["transport_tab"]
+        transport.ladle_count.setValue(10)
+        result = win.tabs["summary_tab"]._result
+        assert result.pouring_schedule["hours"] == pytest.approx(3148.2)
+        assert not result.pouring_schedule["deficit"]
+        assert result.shift_has_deficit and not result.ready
+        transport.payload.setValue(95)
+        assert win.tabs["summary_tab"]._result.pouring_schedule["minimum_working"] == 11
         tab = win.tabs["project_tab"]
         tab.spin_fresh.setValue(5)
         tab.spin_fresh.editingFinished.emit()
@@ -61,7 +73,12 @@ def test_sch25_program_after_opening_and_editing(tmp_path):
         tab.spin_lp.setValue(20)
         assert any("РАСХОЖДЕНИЕ БАЛАНСА" in w
                    for w in win.tabs["summary_tab"]._result.warnings)
+        assert not win.tabs["summary_tab"]._result.pouring_schedule
+        assert win.tabs["summary_tab"].pouring_table.rowCount() == 0
         assert win._write_project_to(path)
+        assert win._load_project_from_path(path)
+        assert win.tabs["transport_tab"].ladle_count.value() == 10
+        assert win.tabs["transport_tab"].payload.value() == 95
     finally:
         win.deleteLater()
         app.processEvents()

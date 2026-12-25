@@ -351,6 +351,8 @@ class MeltingTab(QWidget):
         """
         return {
             "metal_charge_t": self.project.metal_charge_t,
+            "furnace_id": self._selected.get("id", ""),
+            "furnace_type": self._selected.get("type", ""),
             "furnace_capacity_t": self._selected.get("specs", {}).get("capacity_t"),
             "liquid_metal_t": self.project.liquid_metal_t,
             "furnace_name": self._selected.get("name", ""),

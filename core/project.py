@@ -42,6 +42,11 @@ class Project:
     # 0 = все реально производящие линии; >0 = ограниченный пик одновременности.
     molding_peak_concurrent_lines: int = 0
 
+    # Транспорт. Нули означают расчёт по тоннажу и цикл из карточки.
+    ladle_working_count: int = 0
+    ladle_cycle_min: float = 0.0
+    ladle_payload_pct: float = 100.0  # верхняя оценка до уточнения полезной массы
+
     # --- Брак и потери ---
     brak_pct: float = 5.0
     litniki_pribyli_pct: float = 28.9

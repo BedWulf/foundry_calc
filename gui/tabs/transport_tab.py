@@ -23,13 +23,13 @@ from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGroupBox, QLabel, QPushButton,
     QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView,
-    QScrollArea, QButtonGroup, QRadioButton,
+    QScrollArea, QButtonGroup, QRadioButton, QSpinBox, QDoubleSpinBox, QFormLayout,
 )
 
 from config import COLORS
 from core.project import Project
 from core.transport import (
-    TransportResult, calc_transport, load_transport_catalog,
+    TransportResult, calc_transport, load_transport_catalog, compatible_ladles, project_ladles,
 )
 from core.user_choices import UserChoices
 from gui.widgets.equipment_picker import EquipmentCard, EquipmentPicker
@@ -170,6 +170,25 @@ class TransportTab(QWidget):
         ladle_box.setStyleSheet(GROUP_STYLE)
         lv = QVBoxLayout(ladle_box)
         lv.setContentsMargins(12, 12, 12, 12)
+        inputs = QFormLayout()
+        self.ladle_count = QSpinBox()
+        self.ladle_count.setRange(0, 10000)
+        self.ladle_count.setSpecialValueText("Авто по тоннажу")
+        self.ladle_count.setValue(self.project.ladle_working_count)
+        self.cycle_min = QDoubleSpinBox()
+        self.cycle_min.setRange(0, 10000)
+        self.cycle_min.setSpecialValueText("Из карточки")
+        self.cycle_min.setValue(self.project.ladle_cycle_min)
+        self.payload = QDoubleSpinBox()
+        self.payload.setRange(0.01, 100)
+        self.payload.setValue(self.project.ladle_payload_pct)
+        inputs.addRow("Рабочие ковши без резерва, шт.", self.ladle_count)
+        inputs.addRow("Полный оборот ковша, мин", self.cycle_min)
+        inputs.addRow("Полезная масса от номинальной, %", self.payload)
+        for spin in (self.ladle_count, self.cycle_min, self.payload):
+            spin.setKeyboardTracking(False)
+            spin.valueChanged.connect(self._change_scenario)
+        lv.addLayout(inputs)
         self.ladle_formula_lbl = QLabel("—")
         self.ladle_formula_lbl.setWordWrap(True)
         self.ladle_formula_lbl.setStyleSheet(
@@ -253,6 +272,13 @@ class TransportTab(QWidget):
         self._layout.addStretch()
 
     # ──────────────────── карточки для picker'ов ────────────────────
+    def _change_scenario(self, *_):
+        self.project.ladle_working_count = self.ladle_count.value()
+        self.project.ladle_cycle_min = self.cycle_min.value()
+        self.project.ladle_payload_pct = self.payload.value()
+        self.refresh()
+        self.equipment_choice_changed.emit({"position": "ladle_scenario"})
+
     def _ladle_options(self, liquid_t: float) -> List[Dict[str, Any]]:
         """Построить карточки ковшей с расчётом парка для каждой модели.
 
@@ -262,25 +288,21 @@ class TransportTab(QWidget):
         Returns:
             Список словарей для :class:`EquipmentPicker`
         """
-        from core.transport import calc_ladles
         options: List[Dict[str, Any]] = []
-        catalog = [c for c in load_transport_catalog()
-                   if str(c.get("category")) == "ladle"]
-        # Лучший вариант — минимальный общий парк ковшей (оптимальность
-        # выше у крупнее ёмкость/короче цикл); сортировка по парку.
         scored = []
-        for card in catalog:
-            res = calc_ladles(liquid_t, fund_h=self.project.F_equipment_h,
-                              ladle_id=str(card.get("id")))
+        for card in compatible_ladles(self.project):
+            res = project_ladles(self.project, liquid_t, card)
             scored.append((res.total, res, card))
         scored.sort(key=lambda x: x[0])
         for rank, (total, res, card) in enumerate(scored):
             card = dict(card)
             specs = dict(card.get("specs") or {})
+            card["name"] = res.ladle_name
             specs["capacity_t"] = res.capacity_t
+            specs["cycle_time_min"] = res.cycle_time_h * 60
             card["specs"] = specs
             card["card_fields"] = [
-                ("capacity_t", "Ёмкость, т"),
+                ("capacity_t", "Полезная масса, т"),
                 ("cycle_time_min", "Цикл, мин"),
             ]
             card["description"] = (
@@ -341,6 +363,8 @@ class TransportTab(QWidget):
                 widget.deleteLater()
                 widget.setParent(None)
 
+        if old_group is not None:
+            old_group.deleteLater()
         group = QButtonGroup(self)
         setattr(self, group_attr, group)
         for i, equip in enumerate(options):
@@ -378,7 +402,8 @@ class TransportTab(QWidget):
         self._result = result
 
         ladle = result.ladles
-        liquid_t = float(ladle.liquid_metal_t) if ladle else 0.0
+        from core.melting.metal_balance import project_balance
+        liquid_t = project_balance(self.project).liquid_t
         self._basis_lbl.setText(
             f"Жидкий металл: {_fmt_int(liquid_t)} т/год. "
             "Длины участков и зоны обслуживания кранов требуют проверки по планировке.")
@@ -397,8 +422,8 @@ class TransportTab(QWidget):
         finally:
             self._updating = False
 
-        if ladle is not None:
-            self.ladle_formula_lbl.setText(ladle.formula)
+        self.ladle_formula_lbl.setText(ladle.formula if ladle else "Нет совместимого ковша")
+        self._summary_labels["ladles"].setText("—")
 
         crane_model = saved.get("crane") or "рекомендуемая модель"
         self.crane_note_lbl.setText(
@@ -444,6 +469,8 @@ class TransportTab(QWidget):
             position_key: ``ladle`` или ``crane``
             equipment_data: карточка из picker'а
         """
+        if self._updating:
+            return
         self.choices.save_operation_choice(
             self.project.project_id, UserChoices.TRANSPORT_CATEGORY,
             position_key, equipment_data)

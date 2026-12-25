@@ -149,6 +149,12 @@ def _validate_project(data: Any) -> Project:
         val = payload.get(key)
         if val is not None and (type(val) not in (int, float) or val < 0):
             raise ProjectFileError(f"Недопустимое значение {key}")
+    if not 0 <= payload.get("ladle_working_count", 0) <= 10000:
+        raise ProjectFileError("Недопустимое число рабочих ковшей")
+    if not 0 <= payload.get("ladle_cycle_min", 0) <= 10000:
+        raise ProjectFileError("Недопустимое время оборота ковша")
+    if not 0 < payload.get("ladle_payload_pct", 100) <= 100:
+        raise ProjectFileError("Недопустимая полезная нагрузка ковша")
     repair = payload.get("repair_units_per_t", 0)
     if type(repair) not in (int, float) or not math.isfinite(repair) or repair < 0:
         raise ProjectFileError("Недопустимая удельная ремонтная ёмкость")

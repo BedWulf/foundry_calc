@@ -118,6 +118,10 @@ class LadleResult:
     reserve: int = 0               # резервные ковши (≈10 % от работающих)
     total: int = 0                 # итого парк ковшей
     formula: str = ""              # текстовая расшифровка расчёта
+    nominal_t: float = 0.0
+    minimum_by_mass: int = 0
+    cycle_source: str = ""
+    payload_pct: float = 100.0
 
     def as_dict(self) -> Dict[str, Any]:
         """Сериализовать результат в словарь для UI/экспорта."""
@@ -303,6 +307,27 @@ def ladle_cycle_time_h(cycle_params: Optional[Dict[str, float]] = None
     return minutes / 60.0
 
 
+def compatible_ladles(project, loader=None):
+    """Единый фильтр для ядра и интерфейса. Требуется явное указание материала."""
+    loader = loader or DataLoader(DATA_DIR)
+    material = loader.get_alloy_category(getattr(project, "selected_alloy_id", ""))
+    return [card for card in load_transport_catalog(loader)
+            if card.get("category") == "ladle" and material
+            and material in (card.get("applicable_for") or {}).get("materials", [])
+            and all(type(v) in (float, int) and math.isfinite(v) and v > 0
+                    for v in (card.get("capacity_t"), card.get("specs", {}).get("cycle_time_min")))]
+
+
+def project_ladles(project, liquid_t, card, loader=None):
+    """Настройки сценария применяются одинаково на карточке и в расчёте."""
+    minutes = getattr(project, "ladle_cycle_min", 0)
+    return calc_ladles(
+        liquid_t, fund_h=project.F_equipment_h, ladle_id=card["id"], loader=loader,
+        cycle_time_h=minutes / 60 if minutes else None,
+        payload_pct=getattr(project, "ladle_payload_pct", 100),
+        working_count=getattr(project, "ladle_working_count", 0))
+
+
 def calc_ladles(
     liquid_metal_t: float,
     *,
@@ -311,6 +336,8 @@ def calc_ladles(
     cycle_time_h: Optional[float] = None,
     ladle_id: Optional[str] = None,
     loader: Optional[DataLoader] = None,
+    payload_pct: float = 100.0,
+    working_count: int = 0,
 ) -> LadleResult:
     """Рассчитать парк транспортных ковшей — формула (5) дипломов.
 
@@ -338,26 +365,37 @@ def calc_ladles(
         Заполненный :class:`LadleResult`
     """
     name = f"Ковш транспортный, {capacity_t:g} т"
-    params: Dict[str, float] = {}
+    source = "Введённый цикл" if cycle_time_h is not None else "Оценка по времени операций"
     if ladle_id:
         card = get_transport_item(ladle_id, loader)
-        if card:
-            capacity_t = float(card.get("capacity_t") or capacity_t)
-            name = str(card.get("name") or name)
-            specs = card.get("specs") or {}
-            if specs.get("cycle_time_min"):
-                cycle_time_h = float(specs["cycle_time_min"]) / 60.0
-
+        if not card or card.get("category") != "ladle":
+            raise ValueError(f"Неизвестный ковш {ladle_id}")
+        capacity_t = card.get("capacity_t")
+        name = str(card.get("name") or name)
+        if cycle_time_h is not None:
+            name = name.split(" (цикл")[0]
+        if cycle_time_h is None:
+            duration = (card.get("specs") or {}).get("cycle_time_min")
+            if type(duration) not in (int, float):
+                raise ValueError("Для ковша не задан цикл")
+            cycle_time_h = duration / 60.0
+            source = "Учебная карточка, уточнить цикл по маршруту"
     if cycle_time_h is None:
-        cycle_time_h = ladle_cycle_time_h(params or None)
-
+        cycle_time_h = ladle_cycle_time_h()
+    if type(payload_pct) not in (int, float) or not 0 < payload_pct <= 100:
+        raise ValueError("Проверьте полезную нагрузку ковша")
+    if type(working_count) is not int or working_count < 0:
+        raise ValueError("Недопустимое число рабочих ковшей")
     if any(type(x) not in (int, float) or not math.isfinite(x) or x <= 0
            for x in (cycle_time_h, fund_h, capacity_t)):
         raise ValueError("Проверьте цикл, фонд и ёмкость ковша")
     if not math.isfinite(liquid_metal_t) or liquid_metal_t < 0:
         raise ValueError("Некорректная масса жидкого металла")
+    nominal = capacity_t
+    capacity_t = nominal * payload_pct / 100
     working_exact = liquid_metal_t * cycle_time_h / (fund_h * capacity_t)
-    working = math.ceil(working_exact)
+    minimum = math.ceil(working_exact)
+    working = working_count or minimum
     # Ремфонд и резерв округляются ВВЕРХ (правило приёмки парка):
     # диплом 1: 14·0.2=2.8→3 ремонта, 14·0.1=1.4→2 резерва, итого 19 ✓;
     # диплом 2: 20·0.2=4, 20·0.1=2, итого 26 ✓.
@@ -365,14 +403,15 @@ def calc_ladles(
     reserve = math.ceil(working * LADLE_SPARE_PCT - 1e-9)
     total = working + in_repair + reserve
 
-    formula = (f"К = {liquid_metal_t:,.1f} × {cycle_time_h:.2f} / "
-               f"({fund_h:.0f} × {capacity_t:g}) = {working_exact:.2f} → "
-               f"{working} рабочих; ремонт {in_repair}, резерв {reserve}, "
-               f"итого {total}").replace(",", " ")
+    formula = (f"По тоннажу {liquid_metal_t:,.2f} × {cycle_time_h:.4f} / "
+               f"({fund_h:g} × {capacity_t:g}) = {working_exact:.3f} → {minimum} шт. "
+               f"В расчёте {working} рабочих, {in_repair} в ремонте, {reserve} в резерве. "
+               f"Всего {total} шт. {source}.")
 
     return LadleResult(
+        nominal_t=nominal, minimum_by_mass=minimum, cycle_source=source, payload_pct=payload_pct,
         ladle_id=ladle_id or "", ladle_name=name, capacity_t=capacity_t,
-        liquid_metal_t=round(liquid_metal_t, 1),
+        liquid_metal_t=liquid_metal_t,
         cycle_time_h=cycle_time_h, fund_h=fund_h,
         working=working, in_repair=in_repair, reserve=reserve, total=total,
         formula=formula,
@@ -540,18 +579,24 @@ def calc_transport(
         raise ValueError("Некорректный фонд оборудования")
 
     # ── Ковши ─────────────────────────────────────────────────────
-    ladle_id = selected_ids.get("ladle") or "LADLE-2.5T"
-    # Диплом 1 использует цикл 137 мин (К=14), диплом 2 — 120 мин (К=20).
-    # Формула цикла по умолчанию даёт 120 мин; если проект наследует
-    # параметры диплома 1 (t_ожид и пр.), пользователь может выбрать
-    # карточку LADLE-2.5T с cycle_time_min=137 явным выбором.
-    ladle = calc_ladles(liquid_t, fund_h=fund, ladle_id=ladle_id, loader=loader)
-    result.ladles = ladle
-    result.rows.append(TransportRow(
-        kind="ladle", name=ladle.ladle_name,
-        model=str(ladle.ladle_id or "—"), units=ladle.total,
-        area_m2=0.0, basis=ladle.formula,
-        department="Плавильно-заливочное хозяйство"))
+    cards = compatible_ladles(project, loader)
+    saved = selected_ids.get("ladle")
+    selected = next((c for c in cards if c["id"] == saved), None)
+    if saved and not selected:
+        result.notes.append(f"Сохранённый ковш {saved} не подходит для выбранного сплава "
+                            "или отсутствует в каталоге. Проверьте выбор.")
+    if cards:
+        selected = selected or next((c for c in cards if c.get("recommended")), cards[0])
+        ladle = project_ladles(project, liquid_t, selected, loader)
+        result.ladles = ladle
+        result.rows.append(TransportRow(
+            kind="ladle", name=ladle.ladle_name,
+            model=ladle.ladle_id, units=ladle.total, area_m2=0.0,
+            basis=ladle.formula, department="Плавильно-заливочное хозяйство"))
+        result.notes.append(f"Полезная масса {ladle.capacity_t:g} т из {ladle.nominal_t:g} т. "
+                            "Расчёт по тоннажу не учитывает остатки по партиям. См. сводку.")
+    else:
+        result.notes.append("Для выбранного сплава нет совместимого ковша с заданным циклом.")
 
     # ── Мостовые краны ────────────────────────────────────────────
     bays = estimate_bay_length_m(project)
@@ -613,7 +658,7 @@ __all__ = [
     "TRANSPORT_FILE", "TRANSPORT_KEY",
     "LADLE_FUND_H", "LADLE_REPAIR_PCT", "LADLE_SPARE_PCT",
     "CRANE_NORMS_M", "DEFAULT_LADLE_CYCLE",
-    "LadleResult", "TransportRow", "TransportResult",
+    "compatible_ladles", "project_ladles", "LadleResult", "TransportRow", "TransportResult",
     "load_transport_catalog", "get_transport_item",
     "calc_cranes", "ladle_cycle_time_h", "calc_ladles",
     "estimate_bay_length_m", "calc_transport",
