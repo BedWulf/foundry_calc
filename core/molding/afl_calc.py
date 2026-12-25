@@ -130,6 +130,8 @@ class MoldingCalculator:
     def _all_lines(self) -> List[Dict[str, Any]]:
         """Объединённый список линий: справочник + пользовательские."""
         lines = list(self.loader.load_list(MOLDING_LINES_FILE, key="lines"))
+        from core.line_checks import reference_line
+        lines.append(reference_line())
         lines.extend(self.load_custom_lines())
         return lines
 
@@ -205,6 +207,8 @@ class MoldingCalculator:
 
         candidates: List[Dict[str, Any]] = []
         for line in self._all_lines():
+            if line.get("manual_only"):
+                continue
             app = line.get("applicable_for", {})
             if material_category not in app.get("materials", []):
                 continue

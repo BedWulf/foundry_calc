@@ -139,6 +139,11 @@ def audit_line_and_transport(project, molding, transport):
     models = {c.get("id") for c in (molding.get("park") or []) if isinstance(c, dict)}
     if plan.get("line_id"):
         models.add(plan["line_id"])
+    from core.line_checks import REFERENCE_ID
+    if REFERENCE_ID in models:
+        issues.append("Vacupress. Данные эксплуатанта Isselburg для сравнения. "
+                      "Нужны паспорт, размеры в свету, допустимая масса формы, "
+                      "состав выбивки и охлаждения. На объекте применяется печь Junker.")
     if "KV301" in models:
         issues.append("КВ301. В табл. 6.2 пособия проекта 50 кг — средняя масса. "
                       "Баранов и др., с. 68, указывают для Л450А (КВ301) до 50 кг. "

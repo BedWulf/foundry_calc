@@ -30,7 +30,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGroupBox, QLabel, QPushButton,
-    QGridLayout, QScrollArea, QMessageBox, QDialog,
+    QGridLayout, QScrollArea, QMessageBox, QDialog, QCheckBox, QComboBox,
 )
 
 from config import COLORS
@@ -175,6 +175,22 @@ class SandTab(QWidget):
         btn_refresh.clicked.connect(self.refresh)
         top_row.addWidget(btn_refresh)
         grid.addLayout(top_row, len(rows), 1, Qt.AlignRight)
+        self.minimum_rate = QCheckBox(
+            "Считать смесители формовочной смеси по нижней границе, если задан диапазон")
+        self.minimum_rate.setChecked(self.project.mixer_at_minimum)
+        self.minimum_rate.toggled.connect(self._set_mixer_basis)
+        grid.addWidget(self.minimum_rate, len(rows)+1, 0, 1, 2)
+        from core.sand_prep import MIXER_RATES
+        self.mix_basis = QComboBox()
+        self.mix_basis.addItem("Из примеров дипломов · 9–12 м³/ч", "example")
+        for key, (label, low, high) in MIXER_RATES.items():
+            self.mix_basis.addItem(f"ЕФС {label} · {low:g}–{high:g} т/ч", key)
+        self.mix_basis.setCurrentIndex(self.mix_basis.findData(self.project.mixer_basis))
+        self.mix_basis.setToolTip("Бегуны 15126. Чугун, формовка по-сырому. "
+                                  "Печенкина, табл. 2.14. Сверьте прочность и цикл по техкарте.")
+        self.mix_basis.currentIndexChanged.connect(self._set_grade)
+        grid.addWidget(QLabel("Режим 15126 для чугуна"), len(rows)+2, 0)
+        grid.addWidget(self.mix_basis, len(rows)+2, 1)
         self._layout.addWidget(prog_box)
 
         # ── Блоки по операциям отделения ──
@@ -225,6 +241,19 @@ class SandTab(QWidget):
         self._layout.addStretch()
 
     # ─────────────────────── данные/расчёт ───────────────────────
+    def _set_grade(self, *_):
+        self.project.mixer_basis = self.mix_basis.currentData()
+        self._set_mixer_basis(self.minimum_rate.isChecked())
+
+    def _set_mixer_basis(self, enabled):
+        self.project.mixer_at_minimum = enabled
+        blocked = self.blockSignals(True)
+        try:
+            self.refresh()
+        finally:
+            self.blockSignals(blocked)
+        self.equipment_choice_changed.emit({"operation": "molding_mix"})
+
     def refresh(self) -> None:
         """Пересчитать всё отделение и обновить карточки.
 
@@ -243,6 +272,7 @@ class SandTab(QWidget):
         volumes = result.get("volumes", {})
         summary = result.get("summary", {})
         category = _current_category(self.project)
+        self.mix_basis.setEnabled(category == "cast_iron")
         cat_title = CATEGORY_TITLES.get(category, category or "—")
         alloy_name = getattr(self.project, "alloy", "") or \
             getattr(self.project, "selected_alloy_id", "")
@@ -418,7 +448,8 @@ class SandTab(QWidget):
             quantity = op.get("quantity")
             working_hours = summary.get("working_hours")
             throughput = machine_productivity(raw) if raw else 0
-            capacity = (throughput * count * float(working_hours)
+            design = raw.get("_design_rate", throughput) if raw else throughput
+            capacity = (design * count * float(working_hours)
                         if raw and throughput > 0 and count > 0
                         and working_hours and unit == expected_unit else None)
             capacity_operations.append({
@@ -426,8 +457,15 @@ class SandTab(QWidget):
                 "title": op["title"],
                 "quantity": quantity,
                 "capacity_year": capacity,
+                "model_id": selected_id,
+                "basis": raw.get("rate_basis", "example") if raw else None,
+                "capacity_m3_h": (throughput * count
+                                  if capacity is not None and unit == "m3_h" else None),
+                "minimum_m3_h": (count * float(raw.get("specs", {}).get("productivity_min_m3_h") or 0)
+                                 if capacity is not None and unit == "m3_h" else None),
                 "unit": ("т/год" if expected_unit == "t_h" else "м³/год"),
-                "note": ("Без проверки пиковых сменных нагрузок"
+                "note": ("Годовой расчёт по нижней границе диапазона" if design < throughput else
+                         "По номиналу. Пик см. в сводке"
                          if capacity is not None else
                          "Единицы каталога не совпадают с потребностью"
                          if raw and unit != expected_unit else

@@ -225,6 +225,21 @@ class SummaryTab(QWidget):
         self.pace_table.setMinimumHeight(190)
         pace_layout.addWidget(self.pace_table)
         layout.addWidget(pace_group)
+        from core.line_checks import HEADERS
+        check_box = QGroupBox("Проверка линии · компоновка, охлаждение, смесь и запас расплава")
+        check_layout = QVBoxLayout(check_box)
+        self.check_table = QTableWidget(0, len(HEADERS))
+        self.check_table.setHorizontalHeaderLabels(HEADERS)
+        self.check_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.check_table.setStyleSheet(TABLE_STYLE)
+        self.check_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        self.check_table.setMinimumHeight(190)
+        check_layout.addWidget(self.check_table)
+        self.check_notes = QLabel()
+        self.check_notes.setTextFormat(Qt.PlainText)
+        self.check_notes.setWordWrap(True)
+        check_layout.addWidget(self.check_notes)
+        layout.addWidget(check_box)
         sources = QGroupBox("Проверка источников")
         sources_layout = QVBoxLayout(sources)
         self.source_details = QLabel()
@@ -390,6 +405,17 @@ class SummaryTab(QWidget):
             for j, value in enumerate(values):
                 self.pace_table.setItem(i, j, QTableWidgetItem(value))
         self.pace_table.resizeRowsToContents()
+        from core.line_checks import COLUMNS, notes
+        checks = r.pouring_schedule.get("checks") or {}
+        self.check_notes.setText("\n".join(notes(checks)))
+        self.check_table.setRowCount(len(checks.get("rows", [])))
+        for i, b in enumerate(checks.get("rows", [])):
+            for j, key in enumerate(COLUMNS):
+                value = b.get(key)
+                text = "—" if value is None else (
+                    f"{value:.3f}" if isinstance(value, float) else str(value))
+                self.check_table.setItem(i, j, QTableWidgetItem(text))
+        self.check_table.resizeRowsToContents()
         self.source_details.setText("\n".join(r.evidence_blockers)
                                     or "Нет замечаний по проверенным полям")
 

@@ -257,6 +257,12 @@ def build_summary(summaries: Dict[str, Dict[str, Any]],
         )
         res.evidence_blockers.extend(audit_line_and_transport(
             project, summaries.get("molding") or {}, summaries.get("transport") or {}))
+        for op in (summaries.get("sand_prep") or {}).get("capacity_operations", []):
+            if op.get("model_id") == "15126":
+                issue = ("9–12 м³/ч из примеров дипломов" if op.get("basis") == "example"
+                         else "норма по табл. 2.14 Л. С. Печенкиной")
+                res.evidence_blockers.append(f"15126. Принята {issue}. Нужны данные по составу, "
+                                             "прочности, плотности и полному циклу замеса.")
         if res.evidence_blockers:
             res.ready = False
             res.warnings.append(
@@ -429,6 +435,38 @@ def build_summary(summaries: Dict[str, Dict[str, Any]],
             res.warnings.append(f"Подача по партиям не проверена. {exc}")
         else:
             res.pouring_schedule = s
+            if getattr(project, "castings", None) and hasattr(project, "runner_width_mm"):
+                from core.line_checks import check_line
+                continuous = str(melt.get("furnace_type", "")).startswith("cupola")
+                checks = check_line(project, s, sand, continuous)
+                s["checks"] = checks
+                issues = [b["name"] for b in checks["rows"] if b["status"] == "Не проходит"]
+                if issues:
+                    res.ready = False
+                    res.warnings.append("Компоновка не проходит по габариту. " + ", ".join(issues))
+                if checks["buffer"].get("deficit"):
+                    res.ready = False
+                    res.capacity_has_deficit = True
+                    res.warnings.append(checks["buffer"]["status"])
+                demand = checks["sand_m3_h"]
+                for key, label in (("capacity", "верхняя"), ("minimum_m3_h", "нижняя")):
+                    supply = checks[key]
+                    if key == "minimum_m3_h" and not supply:
+                        continue
+                    status = ("unknown" if demand is None or supply is None else
+                              "deficit" if demand > supply + 1e-8 else "ok")
+                    res.capacity_rows.append(dict(
+                        department="Смесеприготовление", stream=f"Смесители, {label} граница",
+                        demand=demand, capacity=supply, unit="м³/ч", status=status,
+                        note="Пик рыхлой смеси при проверяемом общем темпе без бункеров"))
+                    if status != "ok":
+                        res.ready = False
+                        if status == "deficit":
+                            res.warnings.append(f"Смесители, {label} граница. "
+                                                f"Дефицит {demand-supply:.3f} м³/ч")
+                            if key == "capacity":
+                                res.capacity_has_deficit = True
+                        res.capacity_unverified = True
             res.capacity_rows.append(dict(
                 department="Транспорт", stream="Подача по партиям целых форм",
                 demand=s["hours"], capacity=s["allowed_hours"], unit="ч/год",
@@ -762,5 +800,8 @@ def export_to_excel(result: SummaryResult, path: Path | str) -> Path:
         sheet.page_setup.fitToWidth = 1
         sheet.page_setup.fitToHeight = 0
         sheet.print_title_rows = "1:6"
+    if schedule and schedule.get("checks"):
+        from core.line_checks import export_checks
+        export_checks(wb, schedule["checks"])
     wb.save(p)
     return p

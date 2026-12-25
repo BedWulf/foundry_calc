@@ -151,9 +151,13 @@ def calculate_shift_stress(
         "Нужны достоверные стержни/форму по каждой позиции; запас стержней "
         "и последовательность изготовления не моделируются."))
 
+    from core.line_checks import sand_capacity
+    mix_rate = _peak_rate(valid_lines, count, "sand_m3_h")
+    available = _positive(sand_capacity(summaries.get("sand_prep") or {}))
     report.rows.append(_make_row(
         "Формовочная смесь — подача по такту",
-        None, None, "м³/смену",
-        "Пока нет проверенного расхода смеси на одну форму и буферного "
-        "схемного расчёта; годовые объёмы не заменяют тактовую проверку."))
+        mix_rate * hours if mix_rate else None,
+        available * hours if available else None, "м³/смену",
+        "Рыхлая смесь. Пик на номинальном такте и верхняя мощность смесителей. "
+        "Потери и запас в бункерах не учтены. Сверьте стержни."))
     return report

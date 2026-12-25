@@ -43,6 +43,16 @@ class Project:
     molding_peak_concurrent_lines: int = 0
 
     molding_target_molds_h: float = 0.0  # 0 — проверить ориентир по фонду
+    # Проверки общей линии. 0 — нет данных, -1 — нижний предел плавки неизвестен.
+    mixer_at_minimum: bool = False
+    mixer_basis: str = "example"
+    pattern_extra_pct: float = 0.0
+    runner_width_mm: float = 0.0
+    pattern_top_pct: float = 50.0
+    cooling_pitch_mm: float = 0.0
+    cooling_hold_min: float = 0.0
+    melt_floor_t_h: float = -1.0
+    usable_buffer_t: float = -1.0
     # Для каждой выбранной модели. По умолчанию каталог трактуется по завалке.
     furnace_rate_basis: Dict[str, str] = field(default_factory=dict)
 

@@ -149,6 +149,18 @@ def _validate_project(data: Any) -> Project:
         val = payload.get(key)
         if val is not None and (type(val) not in (int, float) or val < 0):
             raise ProjectFileError(f"Недопустимое значение {key}")
+    from core.sand_prep import MIXER_RATES
+    if payload.get("mixer_basis", "example") not in {"example", *MIXER_RATES}:
+        raise ProjectFileError("Неизвестный режим 15126")
+    for key, limit in (("pattern_extra_pct", 100), ("runner_width_mm", 10000),
+                       ("pattern_top_pct", 100), ("cooling_pitch_mm", 100000),
+                       ("cooling_hold_min", 10000), ("melt_floor_t_h", 10000),
+                       ("usable_buffer_t", 100000)):
+        value = payload.get(key, 0)
+        if key in ("melt_floor_t_h", "usable_buffer_t") and value == -1:
+            continue
+        if not math.isfinite(value) or not 0 <= value <= limit:
+            raise ProjectFileError(f"Недопустимый параметр проверки линии {key}")
     if not 0 <= payload.get("molding_target_molds_h", 0) <= 10000:
         raise ProjectFileError("Недопустимый общий темп линии")
     if any(not isinstance(key, str) or not key or val not in ("charge", "liquid")

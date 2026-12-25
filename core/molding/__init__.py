@@ -203,7 +203,7 @@ def calc_molding(
             _average_unit_mass_kg(project))
 
     req_prod = calc_required_productivity(annual_molds, fund)
-    max_mass = max((float(getattr(c, "mass_with_LPS_kg", 0.0) or 0.0)
+    max_mass = max((float(getattr(c, "mass_casting_kg", 0.0) or 0.0)
                     for c in castings), default=0.0)
 
     options = calc.find_lines(

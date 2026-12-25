@@ -285,6 +285,33 @@ class MoldingTab(QWidget):
 
         plan_lay.addWidget(self._batch_report)
         self._layout.addWidget(plan_box)
+        checks_box = QGroupBox("Проверка одной линии · расчётные допущения")
+        controls = QFormLayout(checks_box)
+        self.check_fields = {}
+        for key, label, lo, hi, empty in (
+            ("pattern_extra_pct", "Увеличение габаритов модели, %", 0, 100, ""),
+            ("pattern_top_pct", "Доля высоты модели в верхней опоке, %", 0, 100, ""),
+            ("runner_width_mm", "Ширина полосы под ЛПС без зазоров, мм", 0, 10000, "Не задана"),
+            ("cooling_pitch_mm", "Шаг охлаждающего конвейера, мм", 0, 100000, "Из данных линии"),
+            ("cooling_hold_min", "Выдержка до выбивки, мин", 0, 10000, "Только справочный диапазон"),
+            ("melt_floor_t_h", "Минимум выдачи всего парка вагранок, т/ч", -1, 10000, "Неизвестен"),
+            ("usable_buffer_t", "Полезный запас накопителя, т", -1, 100000, "Неизвестен"),
+        ):
+            spin = QDoubleSpinBox()
+            spin.setDecimals(3)
+            spin.setRange(lo, hi)
+            spin.setSpecialValueText(empty)
+            spin.setKeyboardTracking(False)
+            spin.setValue(getattr(self.project, key))
+            spin.valueChanged.connect(lambda value, k=key: self._change_check(k, value))
+            self.check_fields[key] = spin
+            controls.addRow(label, spin)
+        info = QLabel("ЛПС расположена сбоку. Зазоры для одной отливки 100–250 кг "
+                      "приняты по табл. 7 НГТУ. Уточните разъём по чертежу. "
+                      "Шаг КВ301 по пособию 1575 мм. Для другой линии задайте шаг отдельно.")
+        info.setWordWrap(True)
+        controls.addRow(info)
+        self._layout.addWidget(checks_box)
         self._batch_count.valueChanged.connect(self._on_batch_options_changed)
         self._setup_h.valueChanged.connect(self._on_batch_options_changed)
         self._max_load.valueChanged.connect(self._on_batch_options_changed)
@@ -448,6 +475,13 @@ class MoldingTab(QWidget):
         self._save_park_selection()
         self._broadcast_park_change()
 
+    def _change_check(self, key, value):
+        if -1 < value < 0:
+            self.check_fields[key].setValue(-1)
+            return
+        setattr(self.project, key, value)
+        self._broadcast_park_change()
+
     def _on_batch_options_changed(self, *_args: Any) -> None:
         self.project.molding_batches_per_year = self._batch_count.value()
         self.project.molding_setup_h = self._setup_h.value()
@@ -603,6 +637,7 @@ class MoldingTab(QWidget):
         # consumption among *scheduled jobs on each productive line*.
         # It does not invent a time-sequenced production calendar.
         from core.pouring_schedule import line_input
+        from core.line_checks import sand_peak
         shift_lines: list[dict] = []
         castings = list(getattr(self.project, "castings", []) or [])
         if plan:
@@ -622,6 +657,8 @@ class MoldingTab(QWidget):
                 cores = [getattr(item, "cores_count", None) for item in items]
                 shift_lines.append({
                     "line_id": f"{line.equipment_id} #{line.instance_no}",
+                    "sand_m3_h": sand_peak(items, self.project.alloy_density_kg_m3,
+                                            line.nominal_molds_h),
                     "metal_t_h": (max(masses) * line.nominal_molds_h / 1000
                                   if masses and all(m > 0 for m in masses) else None),
                     "cores_h": (max(float(x) for x in cores) * line.nominal_molds_h

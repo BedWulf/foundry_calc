@@ -47,6 +47,28 @@ from data.loader import DataLoader
 #: Справочник смесеприготовительного оборудования — всегда через DATA_DIR.
 MIXERS_FILE: str = "equipment/mixers.json"
 
+# Л.С. Печенкина, «Технологическое проектирование чугунолитейных
+# цехов машиностроительных заводов», табл. 2.14. Только ЕФС по-сырому.
+# Ключ означает строку таблицы, а не автоматическое заключение о составе.
+MIXER_RATES = {
+    "green_05": ("до 0,5 Н/см²", 76., 84.4),
+    "green_07": ("до 0,7 Н/см²", 57., 76.),
+    "green_20": ("до 2 Н/см²", 50.7, 65.1),
+}
+
+
+def mixer_for_grade(machine, basis):
+    """Перевод диапазона т/ч в м³/ч рыхлой смеси без изменения каталога."""
+    if basis == "example" or machine.get("id") != "15126" or machine.get("custom"):
+        return machine
+    label, lo, hi = MIXER_RATES[basis]
+    specs = dict(machine["specs"], productivity_m3_h=hi / DENSITY_LOOSE_MIX,
+                 productivity_min_m3_h=lo / DENSITY_LOOSE_MIX)
+    return dict(machine, name=f"15126 · ЕФС {label}", specs=specs,
+                description=f"Табл. 2.14, {lo:g}–{hi:g} т/ч. Уточнить режим по техкарте.",
+                rate_source="Печенкина, табл. 2.14", rate_basis=basis)
+
+
 #: Составы смесей и плотности — тоже через DATA_DIR.
 MIX_COMPOSITIONS_FILE: str = "materials/mix_compositions.json"
 
@@ -321,6 +343,8 @@ class SandPrepCalculator:
         material_category: str,
         working_hours: float = 3890.0,
         top_n: int = 5,
+        mixer_at_minimum: bool = False,
+        mixer_basis: str = "example",
     ) -> List[Dict[str, Any]]:
         """Подобрать установки под одну операцию отделения.
 
@@ -350,9 +374,15 @@ class SandPrepCalculator:
             materials = app.get("materials", [])
             if materials and material_category not in materials:
                 continue
+            if operation == "molding_mix" and material_category == "cast_iron":
+                machine = mixer_for_grade(machine, mixer_basis)
             q = machine_productivity(machine)
             if q <= 0:
                 continue
+            if mixer_at_minimum and operation == "molding_mix":
+                lower = float(machine.get("specs", {}).get("productivity_min_m3_h") or 0)
+                if 0 < lower <= q:
+                    q = lower
             n_req = quantity * K_UNEVEN / (q * working_hours)
             units = pick_unit_count(n_req)
             lf = load_factor(n_req, units)
@@ -360,6 +390,7 @@ class SandPrepCalculator:
             unit_label = UNIT_LABELS.get(machine.get("unit", "m3_h"), "")
             candidates.append({
                 **machine,
+                "_design_rate": q,
                 "_score": score,
                 "_num_required": round(n_req, 2),
                 "_units": units,
@@ -394,6 +425,8 @@ class SandPrepCalculator:
         cores_mass_t_direct: Optional[float] = None,
         exact_annual_cores: Optional[int] = None,
         metal_density_t_m3: float = DENSITY_STEEL,
+        mixer_at_minimum: bool = False,
+        mixer_basis: str = "example",
     ) -> Dict[str, Any]:
         """Рассчитать все позиции смесеприготовительного отделения.
 
@@ -482,6 +515,8 @@ class SandPrepCalculator:
                 operation=op, quantity=qty,
                 material_category=material_category,
                 working_hours=working_hours, top_n=top_n,
+                mixer_at_minimum=mixer_at_minimum,
+                mixer_basis=mixer_basis,
             )
             chosen_id = ""
             saved = selected_ids.get(op, "")
@@ -675,6 +710,8 @@ def calc_sand_prep(
         selected_ids=selected_ids,
         cores_mass_t_direct=cores_mass_direct,
         exact_annual_cores=total_cores,
+        mixer_at_minimum=getattr(project, "mixer_at_minimum", False),
+        mixer_basis=getattr(project, "mixer_basis", "example"),
     )
 
 

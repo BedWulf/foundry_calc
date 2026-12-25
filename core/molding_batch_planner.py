@@ -175,6 +175,13 @@ def _compatible(line: Mapping[str, Any], job: MoldingJob) -> bool:
     dims, needed = _flask(spec.get("flask_size_mm")), _flask(job.flask_size_mm)
     if dims is None or needed is None or dims[:2] != needed[:2]:
         return False
+    pair = spec.get("flask_pair_mm")
+    if pair:
+        sizes = re.fullmatch(r"\s*\d+\s*[xх×]\s*\d+\s*[xх×]\s*(\d+)\s*[/+]\s*(\d+)\s*",
+                             job.flask_size_mm, re.I)
+        if (not sizes or list(map(int, sizes.groups())) != pair
+                or job.pouring_mass_kg <= 0):
+            return False
     heights = spec.get("flask_heights_mm") or []
     # В спецификации вида 900x600x200/250 указаны ДВЕ высоты.
     # Проверять только первую опасно: вторую опоку линия может не принять.
@@ -341,6 +348,7 @@ def plan_molding_batches(
         raise ValueError("Повторяющиеся идентификаторы отливок")
     if line_counts is not None:
         return _plan_manual(jobs, equipment, hours, factor, line_counts, max_lines_per_group)
+    equipment = [m for m in equipment if not m.get("manual_only")]
     plan = BatchPlan(total_molds=sum(j.annual_molds for j in jobs), max_load_factor=factor)
     if not jobs:
         plan.warnings.append("Нет номенклатуры для распределения")
