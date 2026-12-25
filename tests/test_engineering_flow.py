@@ -112,6 +112,25 @@ class TestEngineeringFlow(unittest.TestCase):
         c.length_mm, c.width_mm = 1200, 800
         self.assertTrue(calc_molding(p).planning_error)
 
+    def test_integrated_equipment_is_not_counted_twice(self):
+        p = project()
+        for op in ("cooling", "shakeout"):
+            row = calc_cleaning(p)["operations"][op]
+            self.assertTrue(row["integrated"])
+            self.assertEqual(row["machine_count"], 0)
+        self.assertFalse(any(row.model == "1126Б" for row in calc_transport(p).rows))
+        self.assertEqual(calc_transport(p).ladles.cycle_time_h, 137 / 60)
+        p.castings[0].flask_size_mm = "1100×750×300/300"
+        self.assertEqual(calc_sand_prep(p)["volumes"]["sand_mass_tamped_t"], 873)
+        p.molding_park_mode = "manual"
+        p.molding_line_counts = {}
+        self.assertFalse(calc_cleaning(p)["operations"]["shakeout"]["integrated"])
+
+    def test_department_mismatch_is_visible(self):
+        p = project()
+        report = build_summary({"transport": {"ladles": {"liquid_metal_t": 1000}}}, p)
+        self.assertTrue(any("РАСХОЖДЕНИЕ БАЛАНСА. Ковши" in w for w in report.warnings))
+
     def test_program_mismatch_is_visible(self):
         p = project()
         self.assertEqual(check_program_balance(p, p.castings), [])

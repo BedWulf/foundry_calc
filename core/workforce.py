@@ -309,6 +309,8 @@ def calc_workforce(
 
     # --- Плавильное отделение -----------------------------------------
     furn_n = _extract(melting, ("furnace_count",), default=0)
+    if isinstance(cores, dict) and cores.get("core_data_complete") is False:
+        warnings.append("Не подтверждена программа стержневого отделения")
     if any(not x for x in (melting, molding, sand_prep, cores, cleaning)):
         warnings.append("Нет полных данных по оборудованию всех отделений")
     if furn_n <= 0 and not melting:
@@ -406,7 +408,7 @@ def calc_workforce(
         formula=f"{output_t:g}/18000", kind="aux"))
 
     if isinstance(warehouses, dict) and "areas" in warehouses:
-        warehouses = warehouses["areas"]
+        warehouses = [area for area in warehouses["areas"].values() if area.get("area_m2", 0) > 0]
     n_wh = len(warehouses) if warehouses else 6
     keepers = n_wh * WAREHOUSE_KEEPERS_PER_WAREHOUSE
     aux_rows.append(WorkforceRow(

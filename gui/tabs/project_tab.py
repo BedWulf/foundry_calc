@@ -288,8 +288,11 @@ class ProjectTab(QWidget):
             f"Плотность: {alloy['density_kg_m3']} кг/м³ | "
             f"T плавл: {alloy['melting_temp_C']}°C | "
             f"T заливки: {alloy['pouring_temp_C']}°C | "
-            f"Усадка: {alloy['shrinkage_pct']}%"
+            f"Технологическая усадка (оценка): {alloy['shrinkage_pct']}%"
         )
+        if "reference_linear_shrinkage_pct" in alloy:
+            info += (f"\nСправочная линейная усадка {alloy['reference_linear_shrinkage_pct']:g} %. "
+                     + alloy["reference_source"])
         # These are legacy operating assumptions, NOT verified normative
         # physical properties. The grade name and cited GOST are separate
         # from proof of density, pouring temperature and process shrinkage.

@@ -49,7 +49,7 @@ def metal_balance(annual_output_t: float, brak_pct: float = 5.0,
 
 def project_balance(project) -> MetalBalance:
     """При изменении программы сохранённые итоги могут уже устареть."""
-    return metal_balance(project.annual_output_t, getattr(project, "brak_pct", 5.0),
+    return metal_balance(getattr(project, "annual_output_t", 0.0), getattr(project, "brak_pct", 5.0),
                          getattr(project, "litniki_pribyli_pct", 28.9),
                          getattr(project, "ugar_pct", 5.0))
 

@@ -601,6 +601,7 @@ class CleaningCalculator:
         selected_ids: Optional[Dict[str, str]] = None,
         max_mass_kg: float = 0.0,
         annual_pieces: int = 0,
+        integrated_operations: tuple = (),
     ) -> Dict[str, Any]:
         """Рассчитать всё отделение обрубки, очистки и термообработки.
 
@@ -656,7 +657,7 @@ class CleaningCalculator:
                 # Выборка перерабатывает форму целиком: металл + ЛПС +
                 # стержневая смесь (дипломы: «выбивка вместе со стержнями»).
                 tonnage += cores_ton
-            options = self.find_for_operation(
+            options = [] if op in integrated_operations else self.find_for_operation(
                 operation=op,
                 tonnage_t=tonnage,
                 fund_hours=fund_hours,
@@ -678,6 +679,7 @@ class CleaningCalculator:
             operations[op] = {
                 "key": op,
                 "title": OPERATION_TITLES[op],
+                "integrated": op in integrated_operations,
                 "tonnage_t": round(tonnage, 1),
                 "cores_ton_t": round(cores_ton, 1),
                 "options": options,
@@ -756,7 +758,12 @@ def calc_cleaning(
     n_cores = sum(getattr(c, "cores_count", 0) * n for c, n in rows)
     avg_core_mass_kg = annual_core_mass_t(project, rows) * 1000 / n_cores if n_cores else 0.0
 
+    from core.molding import calc_molding
+    molding = calc_molding(project) if castings else None
+    integrated = tuple(op for op in ("cooling", "shakeout")
+                       if molding and molding.includes_operation(op))
     result = calc.calc_department(
+        integrated_operations=integrated,
         annual_output_t=float(getattr(project, "annual_output_t", 0.0) or 0.0),
         litniki_pribyli_pct=float(getattr(project, "litniki_pribyli_pct", 28.9) or 0.0),
         brak_pct=float(getattr(project, "brak_pct", 5.0) or 0.0),

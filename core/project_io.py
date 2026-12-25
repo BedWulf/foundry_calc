@@ -203,10 +203,12 @@ def _validate_project(data: Any) -> Project:
             type(v) not in (int, float) or not math.isfinite(v) or v < 0
             for v in (
                 item.mass_with_LPS_kg, item.mass_casting_kg,
-                item.pouring_mass_kg, item.annual_metal_t,
+                item.pouring_mass_kg, item.annual_metal_t, item.core_mass_kg, item.brak_pct,
             )
         )):
             raise ProjectFileError(f"Недопустимые количества или массы отливки №{index}")
+        if item.brak_pct >= 100 and not (item.molds_per_year or item.annual_qty_with_brak):
+            raise ProjectFileError(f"Недопустимый процент брака отливки №{index}")
         if (item.cores_count_verified and not item.cores_count_source.strip()):
             raise ProjectFileError(
                 f"Отливка №{index}: подтверждено число стержней без документа-источника")

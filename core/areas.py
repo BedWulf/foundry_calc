@@ -455,6 +455,13 @@ def calc_areas(
                    ("Не распределены: " + ", ".join(molding.batch_plan.unassigned)
                     if molding.batch_plan else "Расчёт плана не выполнен")))
 
+    if any(not any(k in src for src in (dep["equipment"], dep["equipment"].get("specs", {}))
+                   for k in ("footprint_m2", "total_footprint_m2", "area_m2",
+                             "footprint_mm", "dimensions_mm"))
+           for dep in departments):
+        complete = False
+        warnings.append("Для части оборудования площадь оценена по типу машины. "
+                        "Нужны габаритные чертежи")
     rows: List[AreaRow] = []
     prod_sum = 0.0
     for dep in departments:

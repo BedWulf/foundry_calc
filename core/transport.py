@@ -351,8 +351,12 @@ def calc_ladles(
     if cycle_time_h is None:
         cycle_time_h = ladle_cycle_time_h(params or None)
 
-    working_exact = (liquid_metal_t * cycle_time_h / (fund_h * capacity_t)
-                     if fund_h > 0 and capacity_t > 0 else 0.0)
+    if any(type(x) not in (int, float) or not math.isfinite(x) or x <= 0
+           for x in (cycle_time_h, fund_h, capacity_t)):
+        raise ValueError("Проверьте цикл, фонд и ёмкость ковша")
+    if not math.isfinite(liquid_metal_t) or liquid_metal_t < 0:
+        raise ValueError("Некорректная масса жидкого металла")
+    working_exact = liquid_metal_t * cycle_time_h / (fund_h * capacity_t)
     working = max(0, math.ceil(working_exact - 1e-9)) if working_exact > 0 else 0
     # Ремфонд и резерв округляются ВВЕРХ (правило приёмки парка):
     # диплом 1: 14·0.2=2.8→3 ремонта, 14·0.1=1.4→2 резерва, итого 19 ✓;
@@ -369,7 +373,7 @@ def calc_ladles(
     return LadleResult(
         ladle_id=ladle_id or "", ladle_name=name, capacity_t=capacity_t,
         liquid_metal_t=round(liquid_metal_t, 1),
-        cycle_time_h=round(cycle_time_h, 3), fund_h=fund_h,
+        cycle_time_h=cycle_time_h, fund_h=fund_h,
         working=working, in_repair=in_repair, reserve=reserve, total=total,
         formula=formula,
     )
@@ -433,7 +437,8 @@ def estimate_bay_length_m(project: Any) -> Dict[str, float]:
 
 
 def _conveyor_rows(molds_per_year: float, sand_tonnage_t: float,
-                   bulk_t: float, fund_h: float = LADLE_FUND_H) -> List[TransportRow]:
+                   bulk_t: float, fund_h: float = LADLE_FUND_H,
+                   cooling_in_line: bool = False) -> List[TransportRow]:
     """Оценить трассы конвейеров и пневмотранспорта по потокам.
 
     Args:
@@ -453,21 +458,22 @@ def _conveyor_rows(molds_per_year: float, sand_tonnage_t: float,
         length = max(30.0, min(300.0, molds_h * 0.6))
         rows.append(TransportRow(
             kind="conveyor", name="Конвейер роликовый (опоки)",
-            model="ИЛ-225/рольганг", units=int(round(length / 10.0)) or 1,
+            model="Рольганг (оценка)", units=int(round(length / 10.0)) or 1,
             area_m2=12.0 * max(1, int(round(length / 10.0))),
             basis=f"~{molds_h:.0f} форм/ч → трасса ≈{length:.0f} м",
             department="Формовочно-заливочное отделение"))
     # Пластинчатый конвейер выбитого литья: 1 трасса на отделение очистки
-    rows.append(TransportRow(
-        kind="conveyor", name="Конвейер пластинчатый (охлаждение литья)",
-        model="1126Б", units=1, area_m2=14.0 * 6,
-        basis="Норма: 1 трасса охлаждения ≈60 м (методичка, раздел 7)",
-        department="Отделение обрубки и очистки"))
+    if not cooling_in_line:
+        rows.append(TransportRow(
+            kind="conveyor", name="Конвейер пластинчатый (охлаждение литья)",
+            model="1126Б", units=1, area_m2=14.0 * 6,
+            basis="Норма: 1 трасса охлаждения ≈60 м (методичка, раздел 7)",
+            department="Отделение обрубки и очистки"))
     # Вертикальный конвейер: 1 на каждую линию формовки выше 1 позиции —
     # в типовом проекте одна подопочная эскалаторная установка
     rows.append(TransportRow(
         kind="conveyor", name="Конвейер вертикальный (подопочный)",
-        model="ИЛ-225/элеватор", units=1, area_m2=12.0,
+        model="Элеватор (оценка)", units=1, area_m2=12.0,
         basis="1 установка на формовочный комплекс",
         department="Формовочно-заливочное отделение"))
     # Ленточный конвейер подачи песков/шихты АСМ
@@ -568,11 +574,13 @@ def calc_transport(
     from core.molding import calc_molding
     from core.sand_prep import calc_sand_prep
     from core.warehouse import fresh_sand_t
-    molds_per_year = calc_molding(project).annual_molds_total
+    molding = calc_molding(project)
+    molds_per_year = molding.annual_molds_total
     sand_tonnage = (calc_sand_prep(project)["volumes"]["sand_mass_tamped_t"]
                     if getattr(project, "castings", None) else 0.0)
     bulk_t = fresh_sand_t(project, sand_tonnage)
-    conv_rows = _conveyor_rows(molds_per_year, sand_tonnage, bulk_t or 0.0, fund)
+    conv_rows = _conveyor_rows(molds_per_year, sand_tonnage, bulk_t or 0.0, fund,
+                               cooling_in_line=molding.includes_operation("cooling"))
     result.rows.extend(conv_rows)
     result.other_areas_m2 = sum(r.area_m2 for r in conv_rows)
 

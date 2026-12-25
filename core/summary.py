@@ -205,6 +205,17 @@ def build_summary(summaries: Dict[str, Dict[str, Any]],
                 res.ready = False
                 res.warnings.append("Доля свежего песка не задана. Склад оценён по всему "
                                     "обороту смеси, пневмотранспорт свежего песка не рассчитан.")
+            from core.sand_prep import _flask_volume_m3, DENSITY_GTS
+            density = getattr(project, "alloy_density_kg_m3", 0)
+            for c in casting_rows:
+                volume = _flask_volume_m3(c)
+                if volume <= 0:
+                    res.ready = False
+                    res.warnings.append(f"{c.name}. Не определён объём опоки в свету")
+                elif density > 0 and (c.pouring_mass_kg / density +
+                        c.cores_count * c.core_mass_kg / (1000 * DENSITY_GTS) >= volume):
+                    res.ready = False
+                    res.warnings.append(f"{c.name}. Металл и стержни занимают весь объём опоки или больше")
             if any(c.cores_count and not c.core_mass_kg for c in casting_rows):
                 res.ready = False
                 res.warnings.append("Не задана масса части стержней. Расход смеси оценочный.")
@@ -258,6 +269,25 @@ def build_summary(summaries: Dict[str, Dict[str, Any]],
     wf = summaries.get("workforce", {}) or {}
     areas = summaries.get("areas", {}) or {}
     tr = summaries.get("transport", {}) or {}
+
+    if project is not None and hasattr(project, "annual_output_t"):
+        from core.melting.metal_balance import project_balance
+        import math
+        expected = project_balance(project)
+        comparisons = (
+            (melt, "metal_charge_t", expected.charge_t, "Плавка, завалка"),
+            (melt, "liquid_metal_t", expected.liquid_t, "Плавка, заливка"),
+            (clean, "casting_count_t", expected.liquid_t, "Очистка, масса с ЛПС"),
+            (clean, "clean_casting_t", expected.good_t + expected.reject_t, "Очистка, без ЛПС"),
+            (tr.get("ladles") or {}, "liquid_metal_t", expected.liquid_t, "Ковши"),
+        )
+        for section, key, target, label in comparisons:
+            if isinstance(section, dict) and section.get(key) is not None:
+                actual = _f(section, key)
+                if not math.isclose(target, actual, abs_tol=0.050001):
+                    res.ready = False
+                    res.warnings.append(f"РАСХОЖДЕНИЕ БАЛАНСА. {label} {actual:,.3f} т, "
+                                        f"по проекту {target:,.3f} т/год")
 
     # --- Ключевые показатели -----------------------------------------
     res.material_category = melt.get("material_category") or mold.get(
@@ -373,8 +403,8 @@ def build_summary(summaries: Dict[str, Dict[str, Any]],
                 for row in scenario.rows:
                     if row.status == "deficit":
                         res.warnings.append(
-                            "СМЕННЫЙ ПИК: " + row.stream
-                            + " — потребность выше теоретической подачи")
+                            "СМЕННЫЙ ПИК: " + row.stream +
+                            f" — требуется {row.demand:,.2f}, доступно {row.available:,.2f} {row.unit}")
     return res
 
 

@@ -499,7 +499,7 @@ class SandPrepCalculator:
             operations.append({
                 "operation": op,
                 "title": OPERATION_TITLES.get(op, op),
-                "quantity": round(qty, 1),
+                "quantity": qty,
                 "quantity_unit": UNIT_LABELS.get(
                     chosen.get("unit", "m3_h"), "м³") if chosen else "—",
                 "options": options,
@@ -691,6 +691,7 @@ def _flask_volume_m3(item: Any) -> float:
         Объём опки, м³; 0.0, если строку размера разобрать не удалось
     """
     raw = str(getattr(item, "flask_size_mm", "") or "").strip().lower()
+    raw = raw.replace("×", "x").replace("х", "x").replace(",", ".").replace(" ", "")
     if not raw:
         return 0.0
     try:

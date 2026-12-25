@@ -127,7 +127,8 @@ def annual_molds_for_item(c: Any) -> int:
         return 0
     per = count("castings_per_mold", 1)
     if not per:
-        raise ValueError("Число отливок в форме должно быть положительным")
+        # У старых проектов может не быть кратности. Не придумывать её.
+        return 0
     return (qty + per - 1) // per
 
 
@@ -146,6 +147,8 @@ def build_jobs_from_castings(
     for pos, c in enumerate(castings, 1):
         name = str(getattr(c, "name", "") or f"Позиция {pos}")
         molds = annual_molds_for_item(c)
+        if not molds and not getattr(c, "castings_per_mold", 1):
+            raise ValueError(f"{name}: укажите количество отливок в форме")
         # Необходимое условие при осевой компоновке. Припуски и зазоры
         # проверяются отдельно по чертежу модельной плиты.
         flask = _flask(getattr(c, "flask_size_mm", ""))

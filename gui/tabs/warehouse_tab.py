@@ -300,6 +300,9 @@ class WarehouseTab(QWidget):
             options = to_picker_options(r.units)
             if not options:
                 self._pickers[key].set_equipment_options([])
+                if r.requirement.annual_need_t == 0:
+                    info.setText("Расход по текущим данным равен нулю. Отдельный склад не учтён.")
+                    continue
                 info.setText(f"{r.requirement.basis} — подходящих единиц "
                              f"хранения не найдено, добавьте свои")
                 continue
@@ -405,6 +408,8 @@ class WarehouseTab(QWidget):
             areas[key] = {"title": r.title, "area_m2": area,
                           "capacity_t": cap,
                           "norm_area_m2": r.requirement.area_norm_hint_m2}
+            if not r.units:
+                continue
             park[key] = {
                 "title": r.title,
                 "unit": sel.get("name") or default.get("name", ""),

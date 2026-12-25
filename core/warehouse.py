@@ -224,7 +224,7 @@ def calc_warehouse_requirements(
             key=key, title=WAREHOUSE_TITLES[key],
             basis=f"{label} {tonnage:,.1f} т/год, хранение {dstore:.0f} сут",
             annual_need_t=tonnage, storage_days=dstore, k_irregularity=k_irregularity,
-            required_capacity_t=cap, area_norm_hint_m2=_bulk_area_m2(cap),
+            required_capacity_t=cap, area_norm_hint_m2=_bulk_area_m2(cap) if cap else 0.0,
         ))
 
     # --- 4. Опки -----------------------------------------------------------
@@ -434,14 +434,9 @@ def _build_area_option(unit: Dict[str, Any], target_area_m2: float,
             area_needed = max(area_needed,
                               capacity_t / (height * BULK_DENSITY_T_M3
                                             * AREA_USAGE_K))
-        big_footprint = round(area_needed, 1)
-        # вместимость площадки: геометрия F·h·ρ·k, но не больше реального запаса
-        geo_cap = big_footprint * height * BULK_DENSITY_T_M3 * AREA_USAGE_K
-        if capacity_t:
-            big_cap = round(min(geo_cap, capacity_t), 1) \
-                if geo_cap >= capacity_t - 0.5 else round(geo_cap, 1)
-        else:
-            big_cap = round(geo_cap, 1)
+        big_footprint = math.ceil(area_needed * 10) / 10
+        # Доступная вместимость не должна падать ниже требуемой из-за округления.
+        big_cap = big_footprint * height * BULK_DENSITY_T_M3 * AREA_USAGE_K
         return {
             "id": unit["id"],
             "name": f"{unit['name']} (укрупнённая площадка)",
@@ -483,6 +478,8 @@ def pick_storage_options(
     top_n: int = 5,
 ) -> List[Dict[str, Any]]:
     """Топ-N вариантов компоновки склада (сортировка: эффективность ↓)."""
+    if req.required_capacity_t == 0 and req.area_norm_hint_m2 == 0:
+        return []
     all_units = units if units is not None else load_storage_units()
     candidates = _units_for(req, material_category, all_units)
     options: List[Dict[str, Any]] = []
@@ -546,7 +543,8 @@ def calc_warehouses(
             total_area_m2=float(chosen["total_area_m2"]) if chosen else 0.0,
             total_capacity_t=float(chosen["total_capacity_t"]) if chosen else 0.0,
             notes=(f"Выбрано: {chosen['name']} × {chosen['unit_count']}"
-                   if chosen else "Нет подходящих единиц хранения"),
+                   if chosen else "Нет потребности" if req.annual_need_t == 0
+                   else "Нет подходящих единиц хранения"),
         ))
     return results
 

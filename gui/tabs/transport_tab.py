@@ -270,7 +270,8 @@ class TransportTab(QWidget):
         # выше у крупнее ёмкость/короче цикл); сортировка по парку.
         scored = []
         for card in catalog:
-            res = calc_ladles(liquid_t, ladle_id=str(card.get("id")))
+            res = calc_ladles(liquid_t, fund_h=self.project.F_equipment_h,
+                              ladle_id=str(card.get("id")))
             scored.append((res.total, res, card))
         scored.sort(key=lambda x: x[0])
         for rank, (total, res, card) in enumerate(scored):
@@ -288,7 +289,7 @@ class TransportTab(QWidget):
             card["_num_required"] = total
             card["_load_factor"] = round(
                 liquid_t * res.cycle_time_h
-                / max(res.fund_h * res.capacity_t * total, 1e-9), 2)
+                / max(res.fund_h * res.capacity_t * res.working, 1e-9), 2)
             options.append(card)
         return options
 
@@ -369,6 +370,7 @@ class TransportTab(QWidget):
         try:
             result = calc_transport(self.project, selected_ids=saved)
         except Exception as exc:  # не роняем UI при неполных данных
+            self._result = None
             self._basis_lbl.setText(
                 f"Не удалось рассчитать транспорт: {exc}. Заполните "
                 "исходные данные (годовой выпуск, материал).")
@@ -389,7 +391,7 @@ class TransportTab(QWidget):
         try:
             self._render_cards(
                 self.ladle_cards_layout, "_ladle_group",
-                self._ladle_options(liquid_t), saved.get("ladle"), "ladle")
+                self._ladle_options(liquid_t), ladle.ladle_id if ladle else None, "ladle")
             self._render_cards(
                 self.crane_cards_layout, "_crane_group",
                 self._crane_options(), saved.get("crane"), "crane")

@@ -291,9 +291,10 @@ class CoreTab(QWidget):
         """
         molding = self._molding_program()
         castings = list(getattr(self.project, "castings", []) or [])
+        from core.molding_batch_planner import annual_molds_for_item
         auto_kst = calc_avg_cores_per_mold(castings)
         has_ambiguous_zeros = any(
-            int(getattr(c, "molds_per_year", 0) or 0) > 0
+            annual_molds_for_item(c) > 0
             and int(getattr(c, "cores_count", 0) or 0) == 0
             and not (bool(getattr(c, "cores_count_verified", False))
                      and bool(str(getattr(c, "cores_count_source", "")).strip()))
@@ -307,9 +308,9 @@ class CoreTab(QWidget):
         # Exact integer demand: never multiply an annual mold program
         # by the rounded two-decimal average displayed in the widget.
         source_molds = sum(
-            int(getattr(c, "molds_per_year", 0) or 0) for c in castings)
+            annual_molds_for_item(c) for c in castings)
         self._exact_annual_cores = sum(
-            int(getattr(c, "molds_per_year", 0) or 0)
+            annual_molds_for_item(c)
             * int(getattr(c, "cores_count", 0) or 0)
             for c in castings)
         self._exact_source_matches = (

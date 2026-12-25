@@ -352,7 +352,7 @@ class MeltingTab(QWidget):
             load_factor, material_category
         """
         return {
-            "metal_charge_t": round(self.project.metal_charge_t, 1),
+            "metal_charge_t": self.project.metal_charge_t,
             "furnace_capacity_t": self._selected.get("specs", {}).get("capacity_t"),
             "liquid_metal_t": self.project.liquid_metal_t,
             "furnace_name": self._selected.get("name", ""),

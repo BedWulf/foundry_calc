@@ -238,6 +238,7 @@ class SandTab(QWidget):
         result = calc_sand_prep(self.project, calculator=self.calculator,
                                 selected_ids=saved_ids, top_n=5)
         self._last_result = result
+        self._selected.clear()
 
         volumes = result.get("volumes", {})
         summary = result.get("summary", {})

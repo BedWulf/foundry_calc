@@ -238,6 +238,7 @@ class CleaningTab(QWidget):
         result = calc_cleaning(self.project, calculator=self.calculator,
                                selected_ids=saved_ids, top_n=5)
         self._last_result = result
+        self._selected.clear()
 
         masses = result.get("masses", {})
         summary = result.get("summary", {})
@@ -268,6 +269,9 @@ class CleaningTab(QWidget):
             info = self._op_labels[op]["info"]
             if not options:
                 picker.set_equipment_options([])
+                if data.get("integrated"):
+                    info.setText("Операция в составе формовочных линий. Отдельная машина не требуется.")
+                    continue
                 info.setText(
                     f"Тоннаж: {_fmt_int(data.get('tonnage_t', 0))} т — "
                     f"подходящего оборудования не найдено, добавьте своё")

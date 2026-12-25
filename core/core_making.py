@@ -42,8 +42,8 @@ def core_counts_complete(castings, *, zeros_confirmed: bool = False) -> bool:
     ambiguous until the user confirms that all zero rows really are
     coreless. Empty/invalid molding programs are not confirmed.
     """
-    productive = [c for c in castings
-                  if int(getattr(c, "molds_per_year", 0) or 0) > 0]
+    from core.molding_batch_planner import annual_molds_for_item
+    productive = [c for c in castings if annual_molds_for_item(c) > 0]
     if not productive:
         return False
     return all(

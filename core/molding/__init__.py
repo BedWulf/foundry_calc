@@ -93,6 +93,14 @@ class MoldingCalculation:
     batch_plan: Optional[BatchPlan] = None
     planning_error: str = ""
 
+    def includes_operation(self, operation: str) -> bool:
+        """Все работающие линии обеспечивают операцию без отдельного парка."""
+        if not self.batch_plan or not self.batch_plan.feasible:
+            return False
+        active = {ln.equipment_id for ln in self.batch_plan.lines if ln.campaigns}
+        equipped = {card["id"] for card in self.line_options if card.get("has_" + operation)}
+        return bool(active) and active <= equipped
+
     @property
     def selected_line(self) -> Dict[str, Any]:
         """Карточка принятой линии (пустой словарь, если не выбрана)."""
