@@ -11,12 +11,15 @@
       "operation": "molding_mix",
       "description": "9–12 м³/ч взяты из примеров дипломов. Для ЕФС уточните режим и производительность по техкарте.",
       "rate_source": "references/Sample Diploma.pdf и Sample Diploma 2.pdf, раздел ЕФС. Для воспроизведения примеров.",
+      "reference_source": "Л. И. Мамина и др., Конструкции и принцип работы машин литейного производства, табл. 2.12, с. 76. Уточнить исполнение по паспорту.",
       "verification_status": "unverified",
       "specs": {
         "batch_volume_m3": 3.0,
         "productivity_min_m3_h": 9.0,
         "productivity_m3_h": 12.0,
-        "rollers_count": 2
+        "rollers_count": 2,
+        "mass_kg": 17140,
+        "installed_power_kw": 160
       },
       "unit": "m3_h",
       "applicable_for": {

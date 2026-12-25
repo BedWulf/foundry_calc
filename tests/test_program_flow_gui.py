@@ -92,8 +92,9 @@ def test_sch25_program_after_opening_and_editing(tmp_path):
         assert checks["cooling"][1]["positions"] == 64
         win.tabs["sand_tab"].minimum_rate.setChecked(True)
         conservative = win.tabs["summary_tab"]._result.pouring_schedule["checks"]
-        assert conservative["minimum_m3_h"] == 45
-        assert conservative["capacity"] == 60
+        # КВ301: ceil(142128 × 1.05 / (9 × 3890 × 0.85)) = 6 смесителей.
+        assert conservative["minimum_m3_h"] == 54
+        assert conservative["capacity"] == 72
         settings = win.tabs["molding_tab"].check_fields
         settings["runner_width_mm"].setValue(100)
         settings["pattern_extra_pct"].setValue(1)
