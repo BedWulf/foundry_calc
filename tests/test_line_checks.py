@@ -61,6 +61,13 @@ class TestChecks(unittest.TestCase):
         c.castings_per_mold = 2
         self.assertNotIn("runner_room", layout(p, c))
 
+    def test_annual_sand_quantity_units(self):
+        operations = calc_sand_prep(wheel())["operations"]
+        annual = {op["operation"]: op["quantity_unit"] for op in operations}
+        self.assertEqual(annual["molding_mix"], "м³/год")
+        self.assertEqual(annual["lumps"], "т/год")
+        self.assertEqual(annual["core_mix"], "м³/год")
+
     def test_mixture_net_and_peak(self):
         p = wheel()
         c = p.castings[0]

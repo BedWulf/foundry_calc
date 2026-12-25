@@ -535,8 +535,8 @@ class SandPrepCalculator:
                 "operation": op,
                 "title": OPERATION_TITLES.get(op, op),
                 "quantity": qty,
-                "quantity_unit": UNIT_LABELS.get(
-                    chosen.get("unit", "m3_h"), "м³") if chosen else "—",
+                # Потребность задана программой за год даже без выбранной машины.
+                "quantity_unit": "т/год" if op == "lumps" else "м³/год",
                 "options": options,
                 "selected_id": chosen_id,
                 "units": units,

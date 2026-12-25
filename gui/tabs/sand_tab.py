@@ -306,7 +306,7 @@ class SandTab(QWidget):
                 continue
             info.setText(
                 f"Объём работы: {data.get('quantity', 0):g} "
-                f"{data.get('quantity_unit', '')}/год · Потребно (n): "
+                f"{data.get('quantity_unit', '')} · Потребно (n): "
                 f"{data.get('n_required', 0):.2f} · Принято: "
                 f"{data.get('units', 0)} шт · Кзо: "
                 f"{data.get('load_factor', 0.0):.3f}")
@@ -374,7 +374,7 @@ class SandTab(QWidget):
                                     equipment.get("_load_factor", 0.0)))
         info.setText(
             f"Объём работы: {data.get('quantity', 0):g} "
-            f"{data.get('quantity_unit', '')}/год · Принято: {units} шт · "
+            f"{data.get('quantity_unit', '')} · Принято: {units} шт · "
             f"Кзо: {factor:.3f}")
 
         # Сохранение выбора пользователя (требование №4)
