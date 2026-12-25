@@ -149,6 +149,12 @@ def _validate_project(data: Any) -> Project:
         val = payload.get(key)
         if val is not None and (type(val) not in (int, float) or val < 0):
             raise ProjectFileError(f"Недопустимое значение {key}")
+    repair = payload.get("repair_units_per_t", 0)
+    if type(repair) not in (int, float) or not math.isfinite(repair) or repair < 0:
+        raise ProjectFileError("Недопустимая удельная ремонтная ёмкость")
+    fresh = payload.get("fresh_sand_pct", -1)
+    if type(fresh) not in (int, float) or (fresh != -1 and not 0 <= fresh <= 100):
+        raise ProjectFileError("Недопустимая доля свежего песка")
     # The melting module rejects negative losses and 100% burn-off.
     # Reject a malicious/old JSON document before it reaches Qt refresh(),
     # where an uncaught ValueError would otherwise interrupt opening.

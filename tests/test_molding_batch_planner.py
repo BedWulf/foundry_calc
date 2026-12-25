@@ -61,7 +61,7 @@ def test_scrap_and_castings_per_mold_conversion():
                         molds_per_year=0, castings_per_mold=4, brak_pct=20,
                         flask_size_mm="900x600x200", mass_with_LPS_kg=2,
                         pouring_mass_kg=9)
-    assert build_jobs_from_castings([c], "steel")[0].annual_molds == 32
+    assert build_jobs_from_castings([c], "steel")[0].annual_molds == 30  # (100 + 20) / 4
 
 
 def test_invalid_fund_rejected():

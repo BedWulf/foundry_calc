@@ -238,6 +238,9 @@ class WorkforceTab(QWidget):
             value = deps.get(key)
             if isinstance(value, dict) and value:
                 kwargs[key] = value
+        transport = deps.get("transport") or {}
+        if "cranes_total" in transport:
+            kwargs["cranes"] = transport["cranes_total"]
         wh = deps.get("warehouses")
         if wh:
             kwargs["warehouses"] = wh
@@ -271,9 +274,8 @@ class WorkforceTab(QWidget):
             f"{result.peak_shift} чел.")
         if not result.complete:
             for lbl in self._result_labels.values():
-                lbl.setText("— (расчёт заблокирован)")
-            self._param_labels["output"].setText(
-                "⚠ Невыполнима формовочная программа; численность не подтверждена")
+                lbl.setText(lbl.text() + " (частично)" if result.rows else "— (расчёт заблокирован)")
+            self._param_labels["output"].setText("⚠ " + " · ".join(result.warnings))
         self.workforce_changed.emit(result.as_dict())
 
     # ─────────────────────── внешний API ───────────────────────

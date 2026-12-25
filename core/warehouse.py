@@ -121,86 +121,28 @@ class WarehouseResult:
 # ---------------------------------------------------------------------------
 
 def _annual_molds(project: Any) -> int:
-    """Годовое число форм по номенклатуре (поле ``molds_per_year``)."""
-    total = 0
-    for item in getattr(project, "castings", []) or []:
-        try:
-            total += int(getattr(item, "molds_per_year", 0) or 0)
-        except (TypeError, ValueError):
-            continue
-    return total
-
-
-def _charge_from_melting(melt: Any) -> float:
-    """Достать годовую металлозавалку из результата ``calc_metal_charge``.
-
-    ``calc_metal_charge`` возвращает просто число (т); поддержка словаря и
-    объекта с полем ``metal_charge_t`` оставлена на случай расширения API.
-    """
-    if isinstance(melt, (int, float)):
-        return float(melt)
-    if isinstance(melt, dict):
-        for k in ("metal_charge_t", "charge_t", "annual_charge_t"):
-            if k in melt:
-                return float(melt[k])
-        raise KeyError(f"В результате нет поля металлозавалки: {list(melt)}")
-    return float(getattr(melt, "metal_charge_t"))
+    from core.molding_batch_planner import annual_molds_for_item
+    return sum(annual_molds_for_item(c) for c in getattr(project, "castings", []) or [])
 
 
 def _mix_tonnages(project: Any) -> tuple:
-    """Годовые массы свежих формовочной и стержневой смесей, т.
-
-    Считает геометрический баланс смеси через ``calc_sand_volumes``
-    (тот же путь, что и вкладка «Смесеприготовительное»), с запасом на
-    выбывание/дополнение по дипломам. Если номенклатуры нет — типовые
-    нормы из методички: ~1.5 т формовочной и ~0.25 т стержневой смеси
-    на тонну годного литья.
-
-    Args:
-        project: модель проекта.
-
-    Returns:
-        Кортеж ``(molding_mix_t_per_year, core_mix_t_per_year)``.
-    """
-    from core.sand_prep import calc_sand_volumes  # локальный импорт против циклов
-
-    castings = list(getattr(project, "castings", []) or [])
-    if not castings:
+    """Годовой оборот формовочной смеси и масса стержней, т."""
+    from core.sand_prep import calc_sand_prep
+    if not getattr(project, "castings", None):
         output_t = float(getattr(project, "annual_output_t", 0.0) or 0.0)
         return round(output_t * 1.5, 1), round(output_t * 0.25, 1)
-
-    weights = sum(int(getattr(c, "molds_per_year", 0) or 0) for c in castings) or 1
-    metal_per_mold = sum(
-        float(getattr(c, "mass_with_LPS_kg", 0.0) or 0.0)
-        * int(getattr(c, "molds_per_year", 0) or 0) for c in castings) / weights
-    core_mass_per_mold = sum(
-        float(getattr(c, "core_mass_kg", 0.0) or 0.0)
-        * int(getattr(c, "cores_count", 0) or 0)
-        * int(getattr(c, "molds_per_year", 0) or 0) for c in castings) / weights
-    mold_volume = sum(
-        _flask_vol_m3(c) * int(getattr(c, "molds_per_year", 0) or 0)
-        for c in castings) / weights
-    vols = calc_sand_volumes(_annual_molds(project), mold_volume,
-                             metal_per_mold, core_mass_per_mold)
-    molding_t = float(vols.get("sand_mass_loose_t", 0.0))
-    core_t = sum(float(getattr(c, "core_mass_kg", 0.0) or 0.0)
-                 * int(getattr(c, "cores_count", 0) or 0)
-                 * int(getattr(c, "molds_per_year", 0) or 0)
-                 for c in castings) / 1000.0
-    return round(molding_t, 1), round(core_t, 1)
+    sand = calc_sand_prep(project)
+    return sand["volumes"]["sand_mass_tamped_t"], sand["summary"]["cores_mass_t"]
 
 
-def _flask_vol_m3(item: Any) -> float:
-    """Объём опки позиции в м³ по габаритам (0, если данных нет)."""
-    try:
-        l = float(getattr(item, "length_mm", 0.0) or 0.0)
-        w = float(getattr(item, "width_mm", 0.0) or 0.0)
-        h = float(getattr(item, "height_mm", 0.0) or 0.0)
-    except (TypeError, ValueError):
-        return 0.0
-    if l > 0 and w > 0 and h > 0:
-        return l * w * h / 1e9
-    return 0.0
+def fresh_sand_t(project: Any, gross_t: float):
+    """Масса свежего песка от годового оборота смеси, т. −1 означает нет данных."""
+    pct = getattr(project, "fresh_sand_pct", -1)
+    if pct == -1:
+        return None
+    if type(pct) not in (int, float) or not 0 <= pct <= 100:
+        raise ValueError("Доля свежего песка должна быть от 0 до 100 %")
+    return gross_t * pct / 100
 
 
 def _bulk_area_m2(capacity_t: float) -> float:
@@ -246,17 +188,14 @@ def calc_warehouse_requirements(
     Returns:
         Список :class:`WarehouseRequirement` в порядке ведомости площадей.
     """
-    from core.melting import calc_metal_charge  # локальный импорт против циклов
+    from core.melting.metal_balance import project_balance
 
     reqs: List[WarehouseRequirement] = []
 
     # --- 1. Шихтовые материалы --------------------------------------------
-    charge_t = _charge_from_melting(calc_metal_charge(
-        annual_output_t=float(getattr(project, "annual_output_t", 0.0) or 0.0),
-        brak_pct=float(getattr(project, "brak_pct", 5.0) or 0.0),
-        litniki_pribyli_pct=float(getattr(project, "litniki_pribyli_pct", 28.9) or 0.0),
-        ugar_pct=float(getattr(project, "ugar_pct", 5.0) or 0.0),
-    ))
+    charge_t = project_balance(project).charge_t
+    if not math.isfinite(k_irregularity) or k_irregularity <= 0:
+        raise ValueError("Коэффициент склада должен быть положительным")
     days = STORAGE_DAYS_CHARGE
     cap = charge_t / 365.0 * days / k_irregularity
     reqs.append(WarehouseRequirement(
@@ -268,14 +207,22 @@ def calc_warehouse_requirements(
 
     # --- 2/3. Формовочные и стержневые материалы --------------------------
     molding_t, core_t = _mix_tonnages(project)
+    fresh = fresh_sand_t(project, molding_t)
     for key, tonnage, dstore in (
         ("molding_sand", molding_t, STORAGE_DAYS_MOLDING_SAND),
         ("core_materials", core_t, STORAGE_DAYS_CORE_MATERIALS),
     ):
+        label = "Стержневая смесь"
+        if key == "molding_sand":
+            if fresh is None:
+                label = "Доля свежего песка не задана. Верхняя оценка по всему обороту"
+            else:
+                label = f"Свежий песок ({project.fresh_sand_pct:g}% от {molding_t:,.1f} т)"
+                tonnage = fresh
         cap = tonnage / 365.0 * dstore / k_irregularity
         reqs.append(WarehouseRequirement(
             key=key, title=WAREHOUSE_TITLES[key],
-            basis=f"Смесей {tonnage:,.0f} т/год, хранение {dstore:.0f} сут",
+            basis=f"{label} {tonnage:,.1f} т/год, хранение {dstore:.0f} сут",
             annual_need_t=tonnage, storage_days=dstore, k_irregularity=k_irregularity,
             required_capacity_t=cap, area_norm_hint_m2=_bulk_area_m2(cap),
         ))
@@ -308,13 +255,9 @@ def calc_warehouse_requirements(
     ))
 
     # --- 6. Инструмент и приспособления ------------------------------------
-    # Приоритет — реальная списочная численность из core.workforce
-    # (связка «рабочая сила → склады»); резерв — укрупненная норма.
-    try:
-        from core.workforce import calc_workforce as _calc_wf  # без цикла
-        workers = float(_calc_wf(project).total_total)
-    except Exception:
-        workers = _department_workers(project)
+    if workers_total is not None and (not math.isfinite(workers_total) or workers_total < 0):
+        raise ValueError("Недопустимая численность для склада инструмента")
+    workers = _department_workers(project) if workers_total is None else workers_total
     tools_area = max(workers * TOOLS_AREA_M2_PER_WORKER, 40.0)
     reqs.append(WarehouseRequirement(
         key="tools", title=WAREHOUSE_TITLES["tools"],

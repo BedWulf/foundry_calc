@@ -434,6 +434,31 @@ class ExcelImporter:
                             f"в Таблице 2 ({pieces2:g} шт.) не согласуется "
                             f"с Таблицей 8 ({pieces:g} шт.).")
 
+    @staticmethod
+    def _read_matching_program(item, first_rows, second_rows):
+        """Переносим только согласованные данные двух программ. Источник ещё не проверен."""
+        def match(rows, width):
+            matches = [r for r in rows if len(r) >= width and r[1] == item.index
+                       and str(r[0] or "").strip() == item.name]
+            return matches[0] if len(matches) == 1 else None
+
+        a, b = match(first_rows, 9), match(second_rows, 15)
+        if a is None or b is None:
+            return
+        good, clean = _safe_float(a[5]), _safe_float(a[7])
+        total = item.annual_qty_with_brak
+        if not (0 < good <= total and int(good) == good
+                and 0 < clean <= item.mass_with_LPS_kg
+                and good == _safe_float(b[4]) and total == _safe_float(b[14])
+                and abs(clean - _safe_float(b[6])) < 1e-6
+                and all(abs(_safe_float(m) - item.mass_with_LPS_kg) < 1e-6
+                        for m in (a[8], b[7]))):
+            return
+        item.mass_casting_kg = clean
+        item.annual_qty_pcs = int(good)
+        item.good_qty_known = True
+        item.brak_pct = 100 * (total - good) / good
+
     def load_preview(self, file_path: Path) -> ImportPreview:
         """
         Загружает файл и формирует предпросмотр.
@@ -486,7 +511,7 @@ class ExcelImporter:
             self._warnings.append(
                 "Обнаружена ведомость преподавателя «Таблица 8». "
                 "Импортируются только позиции из неё; «Таблицы 1–2» "
-                "служат для сверки программы и брака. "
+                "дополняют годный выпуск и массу после обрубки при совпадении строк. "
                 "Дробное число форм округляется вверх по каждой позиции.")
 
         if not rows_data:
@@ -540,6 +565,8 @@ class ExcelImporter:
 
             casting, preview_row = self._parse_row(row, row_num)
             if casting is not None:
+                if teacher_sheet is not None:
+                    self._read_matching_program(casting, table_1_rows, table_2_rows)
                 castings.append(casting)
                 preview_rows.append(preview_row)
 

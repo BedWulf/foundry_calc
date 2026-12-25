@@ -200,7 +200,8 @@ class AreasTab(QWidget):
     def refresh(self) -> None:
         """Пересчитать ведомость площадей и обновить интерфейс."""
         try:
-            result = calc_areas(self.project)
+            warehouse = getattr(self, "warehouse_summary", dict)()
+            result = calc_areas(self.project, warehouse_area_m2=warehouse.get("total_area_m2"))
         except Exception as exc:  # не роняем UI при неполных данных
             self._basis_lbl.setText(
                 f"Не удалось рассчитать площади: {exc}. "

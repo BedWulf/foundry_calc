@@ -195,6 +195,23 @@ def build_summary(summaries: Dict[str, Dict[str, Any]],
         # records; do not crash unrelated shift/capacity summaries on stubs.
         casting_rows = [c for c in (getattr(project, "castings", []) or [])
                         if isinstance(c, CastingItem)]
+        if casting_rows and hasattr(project, "annual_output_t"):
+            from core.melting.metal_balance import check_program_balance
+            differences = check_program_balance(project, casting_rows)
+            if differences:
+                res.ready = False
+                res.warnings.extend("РАСХОЖДЕНИЕ БАЛАНСА. " + msg for msg in differences)
+            if getattr(project, "fresh_sand_pct", -1) == -1:
+                res.ready = False
+                res.warnings.append("Доля свежего песка не задана. Склад оценён по всему "
+                                    "обороту смеси, пневмотранспорт свежего песка не рассчитан.")
+            if any(c.cores_count and not c.core_mass_kg for c in casting_rows):
+                res.ready = False
+                res.warnings.append("Не задана масса части стержней. Расход смеси оценочный.")
+            if any(line.get("id") == "KV301" for line in
+                   (summaries.get("molding") or {}).get("park", []) if isinstance(line, dict)):
+                res.ready = False
+                res.warnings.append("КВ301. Допуск 250 кг на форму требует паспорта линии.")
         issues = audit_castings(casting_rows) + audit_casting_technology(casting_rows)
         if issues:
             res.ready = False
@@ -330,6 +347,7 @@ def build_summary(summaries: Dict[str, Dict[str, Any]],
                     f"НЕДОСТАТОК МОЩНОСТИ: {row.department} — {row.stream}; "
                     f"дефицит {shortage:,.1f} {row.unit}")
     if balance.unverified:
+        res.ready = False
         res.warnings.append(
             "Часть производственных потоков не проверена: "
             "отсутствуют паспортные данные или внутрисменный график")
@@ -343,6 +361,7 @@ def build_summary(summaries: Dict[str, Dict[str, Any]],
                 ugar_pct=getattr(project, "ugar_pct", None),
             )
         except (ValueError, TypeError):
+            res.ready = False
             res.warnings.append("Сменный сценарий не рассчитан: неверные параметры смены")
         else:
             res.shift_rows = [row.as_dict() for row in scenario.rows]

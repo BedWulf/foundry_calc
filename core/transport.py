@@ -433,7 +433,7 @@ def estimate_bay_length_m(project: Any) -> Dict[str, float]:
 
 
 def _conveyor_rows(molds_per_year: float, sand_tonnage_t: float,
-                   bulk_t: float) -> List[TransportRow]:
+                   bulk_t: float, fund_h: float = LADLE_FUND_H) -> List[TransportRow]:
     """Оценить трассы конвейеров и пневмотранспорта по потокам.
 
     Args:
@@ -448,7 +448,7 @@ def _conveyor_rows(molds_per_year: float, sand_tonnage_t: float,
     # Роликовый конвейер: длина трассы ~ шаг опки 1.5 м на 120 часов
     # непрерывной работы линии (2 смены × 249 дней ≈ 3980 ч → ~2650 форм/ч)
     if molds_per_year > 0:
-        hours = max(LADLE_FUND_H, 1.0)
+        hours = fund_h
         molds_h = molds_per_year / hours
         length = max(30.0, min(300.0, molds_h * 0.6))
         rows.append(TransportRow(
@@ -480,13 +480,13 @@ def _conveyor_rows(molds_per_year: float, sand_tonnage_t: float,
             basis=f"Смесь {sand_tonnage_t:,.0f} т/год → трасса ≈{length:.0f} м"
                   .replace(",", " "),
             department="Смесеприготовительное отделение"))
-    # Пневмотранспорт: пропускная способность 8 т/ч, фонд 3975 ч
+    # Пневмотранспорт: пропускная способность 8 т/ч, проектный фонд
     if bulk_t > 0:
-        need_units = max(1, math.ceil(bulk_t / (8.0 * 3975.0)))
+        need_units = max(1, math.ceil(bulk_t / (8.0 * fund_h)))
         rows.append(TransportRow(
             kind="pneumatic", name="Пневмотранспортная установка",
             model="ПСУ-8", units=need_units, area_m2=25.0 * need_units,
-            basis=(f"Сыпучие {bulk_t:,.0f} т/год / (8 т/ч × 3975 ч)"
+            basis=(f"Сыпучие {bulk_t:,.0f} т/год / (8 т/ч × {fund_h:g} ч)"
                    .replace(",", " ") + f" → {need_units} шт"),
             department="Склад ↔ АСМ"))
     return rows
@@ -526,24 +526,12 @@ def calc_transport(
     result = TransportResult()
 
     # ── Жидкий металл для ковшей ──────────────────────────────────
-    liquid_t = float(getattr(project, "liquid_metal_t", 0.0) or 0.0)
-    charge_t = float(getattr(project, "metal_charge_t", 0.0) or 0.0)
-    if liquid_t <= 0:
-        from core.melting import calc_metal_charge
-        if charge_t <= 0:
-            charge_t = calc_metal_charge(
-                annual_output_t=float(
-                    getattr(project, "annual_output_t", 0.0) or 0.0),
-                brak_pct=float(getattr(project, "brak_pct", 5.0) or 0.0),
-                litniki_pribyli_pct=float(
-                    getattr(project, "litniki_pribyli_pct", 28.9) or 0.0),
-                ugar_pct=float(getattr(project, "ugar_pct", 5.0) or 0.0))
-        # Жидкий металл: из годовой металлозавалки вычитается угар.
-        # По балансу дипломов П ≈ М × (1 − У/100):
-        # диплом 1: 58 932 × 0.945 ≈ 55 699 т ✓; диплом 2: 95 494 × 0.95
-        # = 90 719 ≈ 90 720 т ✓.
-        ugar = float(getattr(project, "ugar_pct", 5.0) or 0.0)
-        liquid_t = charge_t * (1.0 - ugar / 100.0)
+    from core.melting.metal_balance import project_balance
+    liquid_t = project_balance(project).liquid_t
+    fund = float(getattr(project, "F_equipment_h", 3890.0))
+
+    if fund <= 0 or not math.isfinite(fund):
+        raise ValueError("Некорректный фонд оборудования")
 
     # ── Ковши ─────────────────────────────────────────────────────
     ladle_id = selected_ids.get("ladle") or "LADLE-2.5T"
@@ -551,7 +539,7 @@ def calc_transport(
     # Формула цикла по умолчанию даёт 120 мин; если проект наследует
     # параметры диплома 1 (t_ожид и пр.), пользователь может выбрать
     # карточку LADLE-2.5T с cycle_time_min=137 явным выбором.
-    ladle = calc_ladles(liquid_t, ladle_id=ladle_id, loader=loader)
+    ladle = calc_ladles(liquid_t, fund_h=fund, ladle_id=ladle_id, loader=loader)
     result.ladles = ladle
     result.rows.append(TransportRow(
         kind="ladle", name=ladle.ladle_name,
@@ -577,25 +565,14 @@ def calc_transport(
     result.crane_areas_m2 = sum(r.area_m2 for r in crane_rows)
 
     # ── Конвейеры / пневмотранспорт ───────────────────────────────
-    molds_per_year = 0.0
-    try:
-        from core.molding import calc_molding
-        molding = calc_molding(project)
-        molds_per_year = float(molding.annual_molds_total or 0.0)
-    except Exception:      # неполные данные — просто без рольганга
-        molding = None
-    sand_tonnage = 0.0
-    bulk_t = 0.0
-    try:
-        from core.sand_prep import calc_sand_prep
-        sand = calc_sand_prep(project)
-        summary = sand.get("summary") or {}
-        sand_tonnage = float(summary.get("total_mix_t") or
-                             summary.get("sand_t") or 0.0)
-        bulk_t = sand_tonnage
-    except Exception:
-        sand = None
-    conv_rows = _conveyor_rows(molds_per_year, sand_tonnage, bulk_t)
+    from core.molding import calc_molding
+    from core.sand_prep import calc_sand_prep
+    from core.warehouse import fresh_sand_t
+    molds_per_year = calc_molding(project).annual_molds_total
+    sand_tonnage = (calc_sand_prep(project)["volumes"]["sand_mass_tamped_t"]
+                    if getattr(project, "castings", None) else 0.0)
+    bulk_t = fresh_sand_t(project, sand_tonnage)
+    conv_rows = _conveyor_rows(molds_per_year, sand_tonnage, bulk_t or 0.0, fund)
     result.rows.extend(conv_rows)
     result.other_areas_m2 = sum(r.area_m2 for r in conv_rows)
 

@@ -108,13 +108,15 @@ class EquipmentSelector:
             Список подходящих печей с расчётными параметрами (ключи `_score`,
             `_num_required`, `_load_factor`, `_p1_required`, `_productivity_required`)
         """
-        # Справочник + пользовательские печи, добавленные через UI (требование №5)
+        from core.melting.furnace_calc import calc_furnace_count
+        if any(type(x) not in (int, float) or not math.isfinite(x)
+               for x in (annual_charge_t, k_uneven, working_hours)) or (
+                annual_charge_t < 0 or k_uneven <= 0 or working_hours <= 0):
+            raise ValueError("Проверьте завалку, фонд и коэффициент неравномерности")
+        if annual_charge_t == 0:
+            return []
         furnaces = self._all_furnaces()
-
-        # Требуемая средняя производительность с учётом неравномерности, т/ч
-        required_productivity = (
-            annual_charge_t * k_uneven / working_hours if working_hours > 0 else 0
-        )
+        required_productivity = annual_charge_t * k_uneven / working_hours
 
         candidates: List[Dict[str, Any]] = []
         for f in furnaces:
@@ -131,14 +133,10 @@ class EquipmentSelector:
             if productivity <= 0:
                 continue
 
-            p1_required = required_productivity / productivity
-            # Инженерный выбор парка, как в дипломах: число печей Pр берут
-            # не меньше ceil(P'1), а ближайшее целое, при котором Кзо ≤ 0.85
-            # (верх оптимального диапазона загрузки 0.70–0.85 из методички).
-            # Диплом 1: P'1 = 5.05 → 6 печей (Кз 0.84); диплом 2: P'1 = 8.18
-            # → 10 печей (Кз 0.82) — оба решения воспроизводятся точно.
-            num_furnaces = max(math.ceil(p1_required), math.ceil(p1_required / 0.85))
-            load_factor = p1_required / num_furnaces
+            result = calc_furnace_count(annual_charge_t, productivity, working_hours, k_uneven)
+            p1_required = result.p1_required
+            num_furnaces = result.num_furnaces
+            load_factor = result.load_factor
 
             # Оценка релевантности
             score = self._score_furnace(f, load_factor, num_furnaces)

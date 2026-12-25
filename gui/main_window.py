@@ -616,8 +616,8 @@ class MainWindow(QMainWindow):
                 ["time_funds_tab"] if with_time_funds else []
             ) + [
                 "melting_tab", "molding_tab", "core_tab", "sand_tab",
-                "cleaning_tab", "workforce_tab", "warehouse_tab",
-                "areas_tab", "transport_tab", "summary_tab",
+                "cleaning_tab", "transport_tab", "workforce_tab",
+                "warehouse_tab", "areas_tab", "summary_tab",
             ]
             for key in order:
                 tab = self.tabs.get(key)
@@ -642,6 +642,12 @@ class MainWindow(QMainWindow):
         workers = self.tabs.get("workforce_tab")
         if workers is not None:
             workers.set_dependencies_provider(self.department_summaries)
+        warehouse = self.tabs.get("warehouse_tab")
+        if warehouse is not None and workers is not None:
+            warehouse.workforce_summary = workers.get_summary
+        areas = self.tabs.get("areas_tab")
+        if areas is not None and warehouse is not None:
+            areas.warehouse_summary = warehouse.get_summary
 
         help_tab = self.tabs.get("help_tab")
         if help_tab is not None:

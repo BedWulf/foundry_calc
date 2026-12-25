@@ -31,26 +31,21 @@
 
 Общее число ремонтных единиц:  R = N · r₀ · α, где ``N`` — мощность цеха
 (т/год), ``r₀`` — удельная ремонтная ёмкость (рем. ед./т), ``α`` —
-коэффициент наличия электропечей (1,0–1,15). Формула в PDF диплома 1
-утеряна при конвертации, поэтому ``r₀`` откалибрована так, чтобы на
-эталонной программе (37 000 т) итог вспомогательных был того же порядка,
-что в дипломе (~100 чел.), а не воспроизводилась буквально.
+коэффициент наличия электропечей (1,0–1,15). Удельная ремонтная ёмкость должна
+быть задана по парку проекта. При её отсутствии ремонтные профессии
+выделены как нерассчитанные, итог предварительный.
 
 Профессии, для которых ремонтные единицы неприменимы (ковшовые,
 лаборанты, кладовщики, крановщики, стропальщики), считаются по своим
 нормативам (см. комментарии констант).
 """
+import math
 from dataclasses import dataclass, field, asdict
 from typing import Any, Dict, List, Optional
 
 # ----------------------------------------------------------------------
 # Константы нормативов
 # ----------------------------------------------------------------------
-
-#: Удельная ремонтная ёмкость оборудования литейного цеха, рем. ед./т годного
-#: литья. Откалибрована по диплому 1: на 37 000 т суммарно по четырём
-#: ремонтным профессиям получается ≈98–105 чел., как в эталоне (103).
-REPAIR_UNITS_PER_TONN: float = 2.4
 
 #: Коэффициент, учитывающий наличие электропечей в цехе (α = 1,0…1,15).
 ALPHA_ELECTRIC_FURNACES: float = 1.1
@@ -191,7 +186,7 @@ def list_count(n_units: float, t_equipment: float, t_worker: float) -> int:
     if t_worker <= 0:
         raise ValueError("Фонд времени рабочего должен быть > 0")
     raw = n_units * t_equipment / t_worker
-    return max(int(raw + 0.999999), 0)
+    return max(math.ceil(raw), 0)
 
 
 def split_by_shifts(total: int, shifts: int) -> List[int]:
@@ -299,6 +294,9 @@ def calc_workforce(
                       "не распределена по совместимому оборудованию"],
             fund_equipment_h=t_eq, fund_workers_h=t_wr, shifts=shifts,
         )
+    warnings = []
+    if not getattr(project, "castings", None):
+        warnings.append("Отсутствует номенклатура. Расчёт персонала предварительный")
     rows: List[WorkforceRow] = []
 
     def add(dept: str, prof: str, n_shift: float, formula: str,
@@ -311,29 +309,37 @@ def calc_workforce(
 
     # --- Плавильное отделение -----------------------------------------
     furn_n = _extract(melting, ("furnace_count",), default=0)
-    if furn_n <= 0:
+    if any(not x for x in (melting, molding, sand_prep, cores, cleaning)):
+        warnings.append("Нет полных данных по оборудованию всех отделений")
+    if furn_n <= 0 and not melting:
         furn_n = max(int(output_t / 5000.0), 1)  # типовая оценка печей
     add("Плавильное отделение", "Плавильщик", furn_n,
         f"Чс = {furn_n}·{t_eq:g}/{t_wr:g}")
 
     # --- Формовочно-заливочное ----------------------------------------
     line_n = _extract(molding, ("line_count",), default=0)
-    if line_n <= 0:
+    if line_n <= 0 and not molding:
         line_n = 1
     wpm = _pick_workers_per_mold(category)
-    add("Формовочно-заливочное отделение", "Оператор АФЛ", line_n * wpm,
-        f"Чс = {line_n}·{wpm}·{t_eq:g}/{t_wr:g}")
+    park = (molding or {}).get("park", []) if isinstance(molding, dict) else []
+    positions = [row for row in park if isinstance(row, dict)]
+    operators = (sum(row.get("units", 0) * (row.get("workers_per_shift") or wpm)
+                     for row in positions) if positions else line_n * wpm)
+    if not positions or any(not row.get("workers_per_shift") for row in positions):
+        warnings.append("Часть норм обслуживания формовочных линий оценена по категории сплава")
+    add("Формовочно-заливочное отделение", "Оператор АФЛ", operators,
+        f"Чс = {operators}·{t_eq:g}/{t_wr:g}")
 
     # --- Стержневое отделение ------------------------------------------
     core_n = _extract(cores, ("machine_count",), default=0)
-    if core_n <= 0:
+    if core_n <= 0 and not cores:
         core_n = max(int(output_t / 20000.0), 1)
     add("Стержневое отделение", "Стерженщик", core_n,
         f"Чс = {core_n}·{t_eq:g}/{t_wr:g}")
 
     # --- Смесеприготовительное ------------------------------------------
     mix_n = _sand_units(sand_prep)
-    if mix_n <= 0:
+    if mix_n <= 0 and not sand_prep:
         mix_n = max(int(output_t / 5000.0), 1)
     add("Смесеприготовительное отделение",
         "Оператор смешивающих установок", mix_n,
@@ -346,71 +352,81 @@ def calc_workforce(
             f"Чс = {clean_n}·{t_eq:g}/{t_wr:g}")
 
     # --- Вспомогательные рабочие ----------------------------------------
-    repair_units = output_t * REPAIR_UNITS_PER_TONN * ALPHA_ELECTRIC_FURNACES
+    repair_rate = getattr(project, "repair_units_per_t", 0)
+    if repair_rate <= 0:
+        warnings.append("Не задана ремонтная ёмкость парка. Ремонтный персонал не учтён")
+    repair_units = output_t * repair_rate
     aux_rows: List[WorkforceRow] = []
-    for prof, w in REPAIR_WEIGHTS.items():
+    for prof, w in REPAIR_WEIGHTS.items() if repair_units else ():
         norm = REPAIR_NORMS[prof]
-        cnt = int(repair_units * w / norm + 0.999999)
+        cnt = math.ceil(repair_units * w / norm)
         cnt = max(cnt, 1)
         aux_rows.append(WorkforceRow(
             department="Вспомогательные рабочие", profession=prof,
-            per_shift=max(cnt // max(shifts, 1), 1), total=cnt,
+            per_shift=math.ceil(cnt / max(shifts, 1)), total=cnt,
             formula=f"R·{w:g}/{norm} рем.ед.", kind="aux"))
 
-    modelers = int(output_t * MODELWORKERS_PER_TONN + 0.999999)
+    modelers = math.ceil(output_t * MODELWORKERS_PER_TONN)
     aux_rows.append(WorkforceRow(
         department="Вспомогательные рабочие",
         profession="Модельщики и слесари",
-        per_shift=max(modelers // max(shifts, 1), 1), total=modelers,
+        per_shift=math.ceil(modelers / max(shifts, 1)), total=modelers,
         formula=f"{output_t:g} т · 3/6500", kind="aux"))
 
-    ladles = int(output_t * LADLE_WORKERS_PER_TONN + 0.999999) \
+    ladles = math.ceil(output_t * LADLE_WORKERS_PER_TONN) \
         + LADLE_RUNNER_EXTRA_PER_SHIFT * shifts
     aux_rows.append(WorkforceRow(
         department="Вспомогательные рабочие", profession="Ковшовые",
-        per_shift=max(ladles // max(shifts, 1), 1), total=ladles,
+        per_shift=math.ceil(ladles / max(shifts, 1)), total=ladles,
         formula=f"{output_t:g}/8000 + {LADLE_RUNNER_EXTRA_PER_SHIFT}/смену",
         kind="aux"))
 
     # Лаборанты экспресс-лаборатории: по числу плавок.
-    heats = _heats_count(output_t, melting)
+    from core.melting.metal_balance import project_balance
+    charge = project_balance(project).charge_t
+    cap = _extract(melting, ("furnace_capacity_t",), 0.0)
+    if cap <= 0:
+        warnings.append("Нет ёмкости печи для расчёта числа плавок и лаборантов")
+    heats = math.ceil(charge / cap) if cap > 0 else 0
     analyses = heats * ANALYSES_PER_HEAT
     lab_hours = analyses * ANALYSIS_LABOR_TIME_H
-    express_lab = int(lab_hours / t_wr + 0.999999)
+    express_lab = math.ceil(lab_hours / t_wr)
     aux_rows.append(WorkforceRow(
         department="Вспомогательные рабочие",
         profession="Лаборант экспресс-лаборатории",
-        per_shift=max(express_lab // max(shifts, 1), 1), total=express_lab,
+        per_shift=math.ceil(express_lab / max(shifts, 1)), total=express_lab,
         formula=f"{heats} плавок·{ANALYSES_PER_HEAT}·{ANALYSIS_LABOR_TIME_H} ч/{t_wr:g}",
         kind="aux"))
 
-    land_lab = max(int(output_t * LAND_LAB_WORKERS_PER_TONN + 0.999999), 1)
+    land_lab = max(math.ceil(output_t * LAND_LAB_WORKERS_PER_TONN), 1)
     aux_rows.append(WorkforceRow(
         department="Вспомогательные рабочие",
         profession="Лаборант формовочной лаборатории",
-        per_shift=max(land_lab // max(shifts, 1), 1), total=land_lab,
+        per_shift=math.ceil(land_lab / max(shifts, 1)), total=land_lab,
         formula=f"{output_t:g}/18000", kind="aux"))
 
+    if isinstance(warehouses, dict) and "areas" in warehouses:
+        warehouses = warehouses["areas"]
     n_wh = len(warehouses) if warehouses else 6
     keepers = n_wh * WAREHOUSE_KEEPERS_PER_WAREHOUSE
     aux_rows.append(WorkforceRow(
         department="Вспомогательные рабочие", profession="Кладовщик",
-        per_shift=max(keepers // max(shifts, 1), 1), total=keepers,
+        per_shift=math.ceil(keepers / max(shifts, 1)), total=keepers,
         formula=f"{n_wh} складов × {WAREHOUSE_KEEPERS_PER_WAREHOUSE}",
         kind="aux"))
 
-    crane_list = int(cranes * CRANE_OPERATOR_REPLACEMENT_K + 0.999999)
+    crane_list = list_count(cranes, t_eq, t_wr)
     aux_rows.append(WorkforceRow(
         department="Вспомогательные рабочие", profession="Крановщик",
         per_shift=cranes, total=crane_list,
-        formula=f"{cranes} крана × {CRANE_OPERATOR_REPLACEMENT_K:g}",
+        formula=f"{cranes} × {t_eq:g}/{t_wr:g}",
         kind="aux"))
 
     slingers = cranes * SLINGERS_PER_CRANE_SHIFT
     aux_rows.append(WorkforceRow(
         department="Вспомогательные рабочие", profession="Стропальщик",
-        per_shift=max(slingers // max(shifts, 1), 1), total=slingers,
-        formula=f"{cranes} × {SLINGERS_PER_CRANE_SHIFT}", kind="aux"))
+        per_shift=slingers, total=list_count(slingers, t_eq, t_wr),
+        formula=f"{cranes} × {SLINGERS_PER_CRANE_SHIFT} × {t_eq:g}/{t_wr:g}", kind="aux"))
 
     rows.extend(aux_rows)
 
@@ -428,14 +444,8 @@ def calc_workforce(
         repair_units_total=round(repair_units, 1),
         fund_equipment_h=t_eq, fund_workers_h=round(t_wr, 1),
         shifts=shifts,
-        complete=bool(getattr(project, "castings", None)),
-        warnings=([] if getattr(project, "castings", None) else
-                  ["Отсутствует номенклатура: расчёт персонала предварительный"]),)
+        complete=not warnings, warnings=warnings)
 
-
-# ----------------------------------------------------------------------
-# Извлечение данных из результатов смежных отделений
-# ----------------------------------------------------------------------
 
 def _extract(obj: Any, keys: tuple, default: float = 0.0) -> float:
     """Достать первое непустое числовое поле из dict/dataclass."""
@@ -457,9 +467,9 @@ def _sand_units(sand: Optional[Dict[str, Any]]) -> int:
     """Суммарное число принятых установок смесеприготовления."""
     if not sand:
         return 0
-    summary = sand.get("summary", {}) if isinstance(sand, dict) else {}
+    summary = sand.get("summary", sand) if isinstance(sand, dict) else {}
     units = summary.get("total_park_units")
-    if units:
+    if units is not None:
         return int(units)
     ops = sand.get("operations", []) if isinstance(sand, dict) else []
     return int(sum(o.get("units", 0) for o in ops))
@@ -469,21 +479,13 @@ def _cleaning_units(clean: Optional[Dict[str, Any]]) -> int:
     """Число единиц очистного оборудования (без термопечей — они автомат.)."""
     if not clean:
         return 0
-    ops = clean.get("operations", []) if isinstance(clean, dict) else []
+    ops = clean.get("operations", clean.get("park", []))
     manual_ops = {"shakeout", "gating_cutting", "grinding", "cooling"}
-    return int(sum(o.get("units", 0) for o in ops
-                   if o.get("operation") in manual_ops))
-
-
-def _heats_count(output_t: float, melting: Optional[Dict[str, Any]]) -> int:
-    """Число плавок в год: металлозавалка / ёмкость печи (диплом 1, ф-ла 27)."""
-    charge = _extract(melting, ("metal_charge_t", "annual_metal_charge_t"), 0.0)
-    cap_t = _extract(melting, ("furnace_capacity_t",), 0.0)
-    if charge <= 0:
-        charge = output_t * 1.595  # типовая металлозавалка при ЛП≈29%, Б≈5%, У≈5%
-    if cap_t <= 0:
-        cap_t = 6.0
-    return int(charge / cap_t + 0.999999)
+    if isinstance(ops, dict):
+        return sum(int(value.get("machine_count", value.get("units", 0)))
+                   for key, value in ops.items() if key in manual_ops)
+    return sum(int(o.get("units", o.get("machine_count", 0))) for o in ops
+               if o.get("operation") in manual_ops)
 
 
 def _category_of(project: Any, loader: Optional[Any]) -> str:

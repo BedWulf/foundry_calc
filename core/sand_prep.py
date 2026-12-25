@@ -343,6 +343,9 @@ class SandPrepCalculator:
         for machine in self._all_mixers():
             if machine.get("operation") != operation:
                 continue
+            expected = "t_h" if operation == "lumps" else "m3_h"
+            if machine.get("unit", "m3_h") != expected:
+                continue
             app = machine.get("applicable_for", {})
             materials = app.get("materials", [])
             if materials and material_category not in materials:
@@ -389,6 +392,7 @@ class SandPrepCalculator:
         top_n: int = 5,
         selected_ids: Optional[Dict[str, str]] = None,
         cores_mass_t_direct: Optional[float] = None,
+        exact_annual_cores: Optional[int] = None,
         metal_density_t_m3: float = DENSITY_STEEL,
     ) -> Dict[str, Any]:
         """Рассчитать все позиции смесеприготовительного отделения.
@@ -435,11 +439,15 @@ class SandPrepCalculator:
         core_mass = avg_core_mass_kg if avg_core_mass_kg > 0 \
             else AVG_CORE_MASS_KG
         cores_mass_per_mold_kg = cores_per_mold * core_mass
-        annual_cores = int(math.ceil(annual_molds * cores_per_mold))
+        annual_cores = (exact_annual_cores if exact_annual_cores is not None
+                        else math.ceil(annual_molds * cores_per_mold))
         cores_mass_t = (float(cores_mass_t_direct)
                         if cores_mass_t_direct is not None
                         and cores_mass_t_direct >= 0
                         else annual_molds * cores_mass_per_mold_kg / 1000.0)
+
+        if annual_molds > 0:
+            cores_mass_per_mold_kg = cores_mass_t * 1000 / annual_molds
 
         volumes = calc_sand_volumes(
             annual_molds=annual_molds,
@@ -506,7 +514,7 @@ class SandPrepCalculator:
             "annual_output_t": round(annual_output_t, 1),
             "annual_molds": annual_molds,
             "annual_cores": annual_cores,
-            "cores_mass_t": round(cores_mass_t, 1),
+            "cores_mass_t": cores_mass_t,
             "total_park_units": park_units,
             "avg_load_factor": round(lf_sum / lf_cnt, 3) if lf_cnt else 0.0,
             "working_hours": working_hours,
@@ -588,6 +596,17 @@ def get_chosen_operations(result: Dict[str, Any]) -> List[Dict[str, Any]]:
     ]
 
 
+def annual_core_mass_t(project, rows) -> float:
+    """Масса стержней по позициям. При пропуске применяем оценку только к этой строке."""
+    avg_core_mass = float(getattr(project, "avg_core_mass_kg", 0.0) or 0.0)
+    explicit_cores_t = float(getattr(project, "cores_annual_mass_t", 0.0) or 0.0)
+    fallback = avg_core_mass if avg_core_mass > 0 else AVG_CORE_MASS_KG
+    return explicit_cores_t if explicit_cores_t > 0 else sum(
+        (float(getattr(c, "core_mass_kg", 0) or 0) or fallback)
+        * int(getattr(c, "cores_count", 0) or 0) * n for c, n in rows
+    ) / 1000.0
+
+
 def calc_sand_prep(
     project: Any,
     calculator: Optional[SandPrepCalculator] = None,
@@ -609,30 +628,22 @@ def calc_sand_prep(
     Returns:
         Результат ``calc_department``
     """
-    from core.molding import calc_avg_cores_per_mold  # локально, без цикла
 
     calc = calculator or SandPrepCalculator()
     castings: List[Any] = list(getattr(project, "castings", []) or [])
-    annual_molds = sum(int(getattr(c, "molds_per_year", 0) or 0)
-                       for c in castings)
+    from core.molding_batch_planner import annual_molds_for_item, pouring_kg
+    rows = [(c, annual_molds_for_item(c)) for c in castings]
+    annual_molds = sum(n for _, n in rows)
     mold_weights = annual_molds or 1
-    if castings:
-        metal_per_mold = sum(
-            float(getattr(c, "mass_with_LPS_kg", 0.0) or 0.0)
-            * int(getattr(c, "molds_per_year", 0) or 0)
-            for c in castings) / mold_weights
-        cores_per_mold = calc_avg_cores_per_mold(castings)
-    else:
-        metal_per_mold = 0.0
-        cores_per_mold = DEFAULT_CORES_PER_MOLD
+    metal_per_mold = sum(pouring_kg(c) * n for c, n in rows) / mold_weights
+    total_cores = sum(int(getattr(c, "cores_count", 0) or 0) * n for c, n in rows)
+    cores_per_mold = (total_cores / mold_weights if castings else DEFAULT_CORES_PER_MOLD)
 
     # Объём опки и масса стержней — взвешенные средние по программе формовки;
     # если у позиций данных нет — типовые оценки (как в дипломах).
     mold_volume = float(getattr(project, "mold_volume_m3", 0.0) or 0.0)
     if mold_volume <= 0 and castings:
-        mold_volume = sum(_flask_volume_m3(c) * int(
-            getattr(c, "molds_per_year", 0) or 0) for c in castings
-        ) / mold_weights
+        mold_volume = sum(_flask_volume_m3(c) * n for c, n in rows) / mold_weights
     if mold_volume <= 0:
         # Типовая оценка, если проект не задаёт объём опки явно: форма ≈
         # 2.5× объёма залитого уплотнённого металла (среднее по АФЛ).
@@ -640,29 +651,7 @@ def calc_sand_prep(
                        / DENSITY_TAMPED_SHAKE if metal_per_mold > 0 else 0.216)
 
     avg_core_mass = float(getattr(project, "avg_core_mass_kg", 0.0) or 0.0)
-    # Годовая масса стержней по номенклатуре. Приоритет источников:
-    # 1) project.cores_annual_mass_t — явное значение из проекта;
-    # 2) Σ(Nф_i · nст_i · mст_i) — точная сумма по позициям (без ошибок
-    #    округления средневзвешенных);
-    # 3) оценка через среднее число/массу стержня (типовая, как в дипломах).
-    cores_mass_direct: Optional[float] = None
-    explicit_cores_t = float(getattr(project, "cores_annual_mass_t", 0.0) or 0.0)
-    if castings and explicit_cores_t > 0:
-        cores_mass_direct = explicit_cores_t
-    if castings:
-        total_cores = sum(int(getattr(c, "cores_count", 0) or 0) * int(
-            getattr(c, "molds_per_year", 0) or 0) for c in castings)
-        # Масса стержня — на ОДИН стержень: суммируем mст_i × nст_i × Nф_i
-        # (согласовано с core/cleaning.py и core/warehouse.py).
-        total_core_mass = sum(float(getattr(c, "core_mass_kg", 0.0) or 0.0)
-                              * int(getattr(c, "cores_count", 0) or 0) * int(
-            getattr(c, "molds_per_year", 0) or 0) for c in castings)
-        if total_cores > 0 and avg_core_mass <= 0:
-            avg_core_mass = total_core_mass / total_cores
-        if cores_mass_direct is None and total_core_mass > 0:
-            cores_mass_direct = total_core_mass / 1000.0
-    if cores_mass_direct is None and explicit_cores_t > 0:
-        cores_mass_direct = explicit_cores_t
+    cores_mass_direct = annual_core_mass_t(project, rows)
 
     category = _alloy_category(str(getattr(project, "selected_alloy_id", "")))
     fund = float(getattr(project, "F_equipment_sand_h", 0.0) or
@@ -685,6 +674,7 @@ def calc_sand_prep(
         top_n=top_n,
         selected_ids=selected_ids,
         cores_mass_t_direct=cores_mass_direct,
+        exact_annual_cores=total_cores,
     )
 
 

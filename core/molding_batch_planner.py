@@ -103,6 +103,41 @@ class BatchPlan:
         return not self.unassigned and self.assigned_molds == self.total_molds
 
 
+def annual_molds_for_item(c: Any) -> int:
+    """Число полных форм. Введённые итоги уже включают запас на брак."""
+    from decimal import Decimal
+
+    def count(field, default=0):
+        value = getattr(c, field, default)
+        if isinstance(value, bool) or not float(value).is_integer() or float(value) < 0:
+            raise ValueError(f"{field} должно быть целым неотрицательным числом")
+        return int(float(value))
+
+    molds = count("molds_per_year")
+    if molds:
+        return molds
+    qty = count("annual_qty_with_brak")
+    if not qty:
+        good = count("annual_qty_pcs")
+        pct = _number(getattr(c, "brak_pct", 0) or 0, "Брак", zero=True)
+        if pct >= 100:
+            raise ValueError("Брак должен быть менее 100%")
+        qty = good + math.ceil(good * Decimal(str(pct)) / 100)
+    if not qty:
+        return 0
+    per = count("castings_per_mold", 1)
+    if not per:
+        raise ValueError("Число отливок в форме должно быть положительным")
+    return (qty + per - 1) // per
+
+
+def pouring_kg(c: Any) -> float:
+    """Масса металла в одной форме, включая ЛПС."""
+    return float(getattr(c, "pouring_mass_kg", 0) or 0) or (
+        float(getattr(c, "mass_with_LPS_kg", 0) or 0)
+        * int(getattr(c, "castings_per_mold", 1) or 1))
+
+
 def build_jobs_from_castings(
     castings: Sequence[Any], material: str, *, batches_per_year: int = 1,
     setup_hours_per_batch: float = 0.0,
@@ -110,29 +145,19 @@ def build_jobs_from_castings(
     jobs = []
     for pos, c in enumerate(castings, 1):
         name = str(getattr(c, "name", "") or f"Позиция {pos}")
-        molds = getattr(c, "molds_per_year", 0) or 0
-        if molds:
-            if isinstance(molds, bool) or float(molds) != int(float(molds)):
-                raise ValueError(f"{name}: число форм не целое")
-            molds = int(molds)
-        else:
-            qty = getattr(c, "annual_qty_with_brak", 0) or 0
-            if not qty:
-                good = _number(getattr(c, "annual_qty_pcs", 0) or 0, "Годной продукции", zero=True)
-                pct = _number(getattr(c, "brak_pct", 0) or 0, "Брак", zero=True)
-                if pct >= 100:
-                    raise ValueError(f"{name}: брак должен быть менее 100%")
-                qty = math.ceil(good / (1 - pct / 100))
-            per = getattr(c, "castings_per_mold", 1)
-            if isinstance(per, bool) or not float(per).is_integer() or float(per) <= 0:
-                raise ValueError(f"{name}: отливок в форме должно быть целое положительное число")
-            molds = math.ceil(float(qty) / int(per))
+        molds = annual_molds_for_item(c)
+        # Необходимое условие при осевой компоновке. Припуски и зазоры
+        # проверяются отдельно по чертежу модельной плиты.
+        flask = _flask(getattr(c, "flask_size_mm", ""))
+        sides = sorted(float(getattr(c, f, 0) or 0) for f in ("length_mm", "width_mm"))
+        if flask and any(d > limit for d, limit in zip(sides, sorted(flask[:2]))):
+            raise ValueError(f"{name}: габариты отливки больше опоки в свету")
         jobs.append(MoldingJob(
             key=f"casting-{pos}", name=name, annual_molds=molds,
             flask_size_mm=str(getattr(c, "flask_size_mm", "")),
             material=material,
             casting_mass_kg=float(getattr(c, "mass_with_LPS_kg", 0) or 0),
-            pouring_mass_kg=float(getattr(c, "pouring_mass_kg", 0) or 0),
+            pouring_mass_kg=pouring_kg(c),
             batches_per_year=int(getattr(c, "batches_per_year", batches_per_year) or batches_per_year),
             setup_hours_per_batch=float(getattr(c, "setup_hours_per_batch", setup_hours_per_batch)
                                         if getattr(c, "setup_hours_per_batch", None) is not None

@@ -209,6 +209,10 @@ def unit_footprint_m2(equipment: Dict[str, Any]) -> float:
                 val = 0.0
             if val > 0:
                 return val
+    dims = (equipment.get("specs") or {}).get("dimensions_mm")
+    if (isinstance(dims, (tuple, list)) and len(dims) >= 2
+            and all(type(v) in (float, int) and math.isfinite(v) and v > 0 for v in dims[:2])):
+        return dims[0] * dims[1] / 1e6
     text = str((equipment.get("specs") or {}).get("footprint_mm")
                or equipment.get("footprint_mm") or "")
     m = _DEFAULT_FOOTPRINT_PATTERN.search(text)
@@ -279,7 +283,7 @@ def collect_departments(
     def add(key: str, title: str, equipment: Optional[Dict[str, Any]],
             count: Optional[int] = None) -> None:
         """Добавить участок в ведомость (если есть оборудование и габариты)."""
-        if not equipment:
+        if not equipment or count == 0:
             return
         departments.append({
             "key": key, "title": title, "equipment": equipment,
@@ -297,17 +301,10 @@ def collect_departments(
         return uc.get_operation_choices(pid, category)
 
     # ── Плавильное ────────────────────────────────────────────────
-    from core.melting import calc_metal_charge
+    from core.melting.metal_balance import project_balance
     from core.equipment_selector import EquipmentSelector
 
-    charge_t = float(getattr(project, "metal_charge_t", 0.0) or 0.0)
-    if charge_t <= 0:
-        charge_t = float(calc_metal_charge(
-            annual_output_t=float(getattr(project, "annual_output_t", 0.0) or 0.0),
-            brak_pct=float(getattr(project, "brak_pct", 5.0) or 0.0),
-            litniki_pribyli_pct=float(
-                getattr(project, "litniki_pribyli_pct", 28.9) or 0.0),
-            ugar_pct=float(getattr(project, "ugar_pct", 5.0) or 0.0)))
+    charge_t = project_balance(project).charge_t
     fund = float(getattr(project, "F_equipment_h", 3890.0) or 3890.0)
     category = loader.get_alloy_category(
         getattr(project, "selected_alloy_id", "") or "")
@@ -360,10 +357,16 @@ def collect_departments(
     from core.core_making import CoreCalculator
     from core.molding import calc_avg_cores_per_mold
 
+    from core.molding_batch_planner import annual_molds_for_item
+    items = getattr(project, "castings", None)
+    exact_cores = (sum(annual_molds_for_item(c) * c.cores_count for c in items)
+                   if items else None)
     core_calc = CoreCalculator(loader)
     cores = core_calc.calc_cores(
         material_category=category,
         annual_molds=molding.annual_molds_total,
+        exact_annual_cores=exact_cores,
+        max_casting_mass_kg=max((c.mass_with_LPS_kg for c in items or []), default=0),
         cores_per_mold=calc_avg_cores_per_mold(
             list(getattr(project, "castings", []) or [])),
         working_hours=fund,
@@ -432,6 +435,9 @@ def calc_areas(
 
     complete = True
     warnings: List[str] = []
+    if getattr(project, "fresh_sand_pct", -1) == -1:
+        complete = False
+        warnings.append("Склад песка оценён по всему обороту. Уточните долю свежего песка")
     if not getattr(project, "castings", None):
         complete = False
         warnings.append(
@@ -459,6 +465,8 @@ def calc_areas(
         k_use = 0.7
         area = footprint / k_use if footprint > 0 else 0.0
         if area <= 0:
+            complete = False
+            warnings.append(f"Нет площади или габаритов для участка «{dep['title']}»")
             continue
         rows.append(AreaRow(
             key=dep["key"], name=dep["title"], units=count,

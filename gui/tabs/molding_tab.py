@@ -347,6 +347,10 @@ class MoldingTab(QWidget):
             self._prog_labels["groups_count"].setText(
                 "0 (номенклатура не загружена — оценка по средней массе)")
 
+        if not result.line_options:
+            self._selected = {}
+            for label in self._result_labels.values():
+                label.setText("—")
         self._current_options = result.line_options
         self.picker.set_equipment_options(
             result.line_options, selected_id=result.selected_line_id)
@@ -359,7 +363,7 @@ class MoldingTab(QWidget):
         castings = list(getattr(self.project, "castings", []) or [])
         k_st = calc_avg_cores_per_mold(castings) if castings else 0.0
         self._result_labels["cores_per_mold"].setText(
-            f"{k_st:.2f} шт/форму" if k_st > 0 else
+            f"{k_st:.6g} шт/форму" if castings else
             "— (номенклатура не загружена)")
 
     # ─────────────────────── обработчики ───────────────────────
@@ -568,6 +572,7 @@ class MoldingTab(QWidget):
                 card = self.calculator.get_line_by_id(model_id)
                 park.append({
                     "id": model_id,
+                    "workers_per_shift": card.get("specs", {}).get("workers_per_shift"),
                     "name": instances[0].equipment_name,
                     "units": len(instances),
                     "load_factor": hours / fund if fund else 0,
@@ -581,6 +586,7 @@ class MoldingTab(QWidget):
                 card = self.calculator.get_line_by_id(model_id) or {}
                 park.append({
                     "id": model_id,
+                    "workers_per_shift": card.get("specs", {}).get("workers_per_shift"),
                     "name": card.get("name") or model_id,
                     "units": int(count),
                     "load_factor": 0.0,

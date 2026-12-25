@@ -46,6 +46,8 @@ class Project:
     brak_pct: float = 5.0
     litniki_pribyli_pct: float = 28.9
     ugar_pct: float = 5.0
+    repair_units_per_t: float = 0.0  # с учётом типа печей, 0 = не задано
+    fresh_sand_pct: float = -1.0  # от массы оборотной смеси, −1 = не задано
 
     # --- Номенклатура отливок ---
     castings: List[CastingItem] = field(default_factory=list)

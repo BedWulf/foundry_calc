@@ -2,7 +2,7 @@
 
 Модули:
     ``mass_groups`` — распределение отливок по группам массы и годового
-        объёма выпуска (эталон: «Sample Diploma.pdf», табл. 7, лист 24).
+        объёма выпуска (пример: «Sample Diploma.pdf», табл. 7, лист 24).
     ``afl_calc``    — расчёт количества автоматических формовочных линий
         (АФЛ) по формуле (5) дипломов и подбор линий из справочника
         ``data/equipment/molding_lines.json``.
@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 from core.casting_item import CastingItem
+from core.molding_batch_planner import annual_molds_for_item, pouring_kg
 from core.molding_batch_planner import BatchPlan, build_jobs_from_castings, plan_molding_batches
 from core.molding.afl_calc import (
     MoldingCalculator, calc_annual_molds, calc_lines_count,
@@ -54,7 +55,7 @@ def calc_avg_cores_per_mold(castings: List[CastingItem]) -> float:
     total_molds = 0
     total_cores = 0
     for casting in castings:
-        molds = int(getattr(casting, "molds_per_year", 0) or 0)
+        molds = annual_molds_for_item(casting)
         cores = int(getattr(casting, "cores_count", 0) or 0)
         if molds <= 0:
             continue
@@ -62,7 +63,7 @@ def calc_avg_cores_per_mold(castings: List[CastingItem]) -> float:
         total_cores += molds * cores
     if total_molds <= 0:
         return DEFAULT_CORES_PER_MOLD  # Только при отсутствии программы
-    return round(total_cores / total_molds, 2)
+    return total_cores / total_molds
 
 @dataclass
 class MoldingCalculation:
@@ -112,11 +113,11 @@ def _annual_molds_from_castings(castings: List[CastingItem]) -> int:
     """
     total = 0
     for c in castings:
-        molds = int(getattr(c, "molds_per_year", 0) or 0)
+        molds = annual_molds_for_item(c)
         if molds <= 0:
             molds = calc_annual_molds(
                 float(getattr(c, "annual_metal_t", 0.0) or 0.0),
-                float(getattr(c, "mass_with_LPS_kg", 0.0) or 0.0),
+                pouring_kg(c),
             )
         total += molds
     return total
@@ -233,6 +234,42 @@ def calc_molding(
             )
         except (ValueError, TypeError, KeyError) as exc:
             planning_error = str(exc)
+
+    # Если задана программа, и сводка, и группы используют один план.
+    # Оценка по тоннажу сохраняется только для старых проектов без штук.
+    if any(getattr(c, "molds_per_year", 0) or getattr(c, "annual_qty_with_brak", 0)
+           or getattr(c, "annual_qty_pcs", 0) for c in castings):
+        lines = batch_plan.lines if batch_plan else []
+        options = []
+        chosen_id = ""
+        by_model = {}
+        assignments = {}
+        for line in lines:
+            by_model.setdefault(line.equipment_id, []).append(line)
+            for campaign in line.campaigns:
+                assignments.setdefault(campaign.job_key, set()).add(line.equipment_id)
+        for model, fleet in by_model.items():
+            card = dict(calc.get_line_by_id(model) or {})
+            card.update(_num_required=len(fleet),
+                        _p1_required=sum(x.utilization for x in fleet),
+                        _load_factor=sum(x.utilization for x in fleet) / len(fleet))
+            options.append(card)
+        chosen = {"_num_required": len(lines),
+                  "_load_factor": sum(x.utilization for x in lines) / len(lines) if lines else 0}
+        if batch_plan and batch_plan.feasible:
+            if len(by_model) == 1:
+                chosen_id = next(iter(by_model))
+            for group in groups:
+                ids = {model for i, item in enumerate(castings, 1)
+                       if mass_group_index(item.mass_with_LPS_kg) == group.index
+                       for model in assignments.get(f"casting-{i}", ())}
+                group.planned_line_ids = tuple(sorted(ids))
+                if ids:
+                    group.method = "АФЛ в опоках · " + ", ".join(sorted(ids))
+        if "KV301" in by_model:
+            batch_plan.warnings.append(
+                "КВ301. Предел 250 кг на форму требует проверки по паспорту. "
+                "В табл. 6.2 указана средняя масса отливок 50 кг.")
 
     return MoldingCalculation(
         groups=groups,

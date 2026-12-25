@@ -84,22 +84,25 @@
       "id": "KV301",
       "name": "АФЛ КВ301",
       "type": "автоматическая формовочная линия",
-      "description": "Линия для чугунного и стального литья в сырые разовые ПГС-формы, опки 1100×750 мм. База — трёхпозиционные челночные установки КВ3019.",
+      "description": "Линия для чугунного и стального литья в сырые разовые ПГС-формы, опки 1100×750 мм. База — трёхпозиционные челночные установки КВ3019. Ограничение 250 кг на форму предварительное. Требуется паспорт линии.",
       "specs": {
         "flask_size_mm": "1100x750",
         "flask_heights_mm": [
-          200,
-          250,
-          300,
-          350
+          300
         ],
-        "nominal_productivity_molds_h": 300,
+        "nominal_productivity_molds_h": 240,
         "max_mold_metal_kg": 250,
         "mix_consumption_m3_h": [
-          60,
-          90
+          200,
+          200
         ],
-        "installed_power_kw": 160
+        "installed_power_kw": 495,
+        "workers_per_shift": 6,
+        "dimensions_mm": [
+          105000,
+          16800,
+          6300
+        ]
       },
       "applicable_for": {
         "materials": [
@@ -114,23 +117,23 @@
       },
       "provenance": {
         "flask_size_mm": {
-          "source_type": "unknown",
-          "source_document": null,
-          "source_page": null,
+          "source_type": "textbook",
+          "source_document": "references/Methodical.pdf, табл. 6.2",
+          "source_page": 146,
           "verification_status": "unverified",
           "verified_at": null
         },
         "flask_heights_mm": {
-          "source_type": "unknown",
-          "source_document": null,
-          "source_page": null,
+          "source_type": "textbook",
+          "source_document": "references/Methodical.pdf, табл. 6.2",
+          "source_page": 146,
           "verification_status": "unverified",
           "verified_at": null
         },
         "nominal_productivity_molds_h": {
-          "source_type": "unknown",
-          "source_document": null,
-          "source_page": null,
+          "source_type": "textbook",
+          "source_document": "references/Methodical.pdf, табл. 6.2",
+          "source_page": 146,
           "verification_status": "unverified",
           "verified_at": null
         },
@@ -142,9 +145,30 @@
           "verified_at": null
         },
         "installed_power_kw": {
-          "source_type": "unknown",
-          "source_document": null,
-          "source_page": null,
+          "source_type": "textbook",
+          "source_document": "references/Methodical.pdf, табл. 6.2",
+          "source_page": 147,
+          "verification_status": "unverified",
+          "verified_at": null
+        },
+        "mix_consumption_m3_h": {
+          "source_type": "textbook",
+          "source_document": "references/Methodical.pdf, табл. 6.2",
+          "source_page": 146,
+          "verification_status": "unverified",
+          "verified_at": null
+        },
+        "workers_per_shift": {
+          "source_type": "textbook",
+          "source_document": "references/Methodical.pdf, табл. 6.2",
+          "source_page": 146,
+          "verification_status": "unverified",
+          "verified_at": null
+        },
+        "dimensions_mm": {
+          "source_type": "textbook",
+          "source_document": "references/Methodical.pdf, табл. 6.2",
+          "source_page": 147,
           "verification_status": "unverified",
           "verified_at": null
         }

@@ -260,7 +260,10 @@ class WarehouseTab(QWidget):
         """
         saved_ids = self.choices.get_operation_choices(
             self.project.project_id, UserChoices.WAREHOUSE_CATEGORY)
+        workforce = getattr(self, "workforce_summary", dict)()
+        workers_total = workforce.get("total") if workforce.get("complete") else None
         results = calc_warehouses(self.project, selected_ids=saved_ids,
+                                  workers_total=workers_total,
                                   top_n=5)
         self._results = {r.key: r for r in results}
         self._selected = {}

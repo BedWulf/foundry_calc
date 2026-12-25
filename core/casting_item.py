@@ -24,6 +24,7 @@ class CastingItem:
     # --- Программа выпуска ---
     annual_qty_pcs: int = 0                 # годовой годный выпуск, шт
     brak_pct: float = 5.0                   # % брака на данную отливку
+    good_qty_known: bool = False           # годная программа задана отдельно
     annual_qty_with_brak: int = 0           # с учётом брака
 
     # --- Форма ---

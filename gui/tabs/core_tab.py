@@ -370,7 +370,12 @@ class CoreTab(QWidget):
             result["options"], selected_id=result["selected_machine_id"])
 
         if not result["options"]:
-            self._show_no_options(cat_title)
+            self._selected = {}
+            if not result["annual_cores"]:
+                for label in self._result_labels.values():
+                    label.setText("—")
+            else:
+                self._show_no_options(cat_title)
 
     def _set_spin_value(self, value: float) -> None:
         """Задать значение спинбора k_ст без запуска пересчёта."""

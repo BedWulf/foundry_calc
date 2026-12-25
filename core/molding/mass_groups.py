@@ -1,10 +1,7 @@
 """Распределение отливок по группам массы и годового объёма выпуска.
 
-Эталон — «Sample Diploma.pdf», раздел «Формовочное отделение» (табл. 7,
-лист 24): номенклатура цеха разбивается на группы по массе одной отливки
-(до 4 кг / св. 4–10 кг / св. 10–30 кг / свыше 30 кг), для каждой группы
-определяется способ формовки: АФЛ в опоках либо машинная/ручная формовка
-без опок на площадках (мелкосерийные крупные отливки).
+Группы служат для отчёта. Назначение линии зависит от совместимости
+с опокой и металлом в форме, а также от доступного времени.
 
 Границы групп вынесены в константы — единственный источник данных для
 вкладки, расчёта АФЛ и тестов (SQLite не используется, правило №5).
@@ -23,16 +20,9 @@ MASS_GROUP_TITLES: List[str] = [
     "крупная (свыше 30 кг)",
 ]
 
-#: Рекомендуемый способ формовки для каждой группы (методичка/диплом).
-MASS_GROUP_METHODS: List[str] = [
-    "АФЛ в опоках",
-    "АФЛ в опоках",
-    "АФЛ в опоках",
-    "Машинная формовка без опок на площадках",
-]
+MASS_GROUP_METHODS: List[str] = ["Линия не назначена"] * len(MASS_GROUP_TITLES)
 
-#: Годовой объём группы (т), ниже которого группа считается мелкосерийной
-#: и АФЛ для неё не назначается (недогрузка линии).
+#: Описательный признак группы, не ограничение для общей линии.
 SMALL_SERIES_ANNUAL_T: float = 50.0
 
 
@@ -61,6 +51,7 @@ class MassGroup:
     annual_qty_pcs: int = 0
     annual_mass_t: float = 0.0
     molds_per_year: int = 0
+    planned_line_ids: tuple = ()
 
     @property
     def is_small_series(self) -> bool:
@@ -70,7 +61,7 @@ class MassGroup:
     @property
     def use_afl(self) -> bool:
         """True, если группу следует относить на автоматические линии."""
-        return self.index < len(MASS_GROUP_BOUNDS_KG) and not self.is_small_series
+        return bool(self.planned_line_ids)
 
 
 def mass_group_index(mass_kg: float) -> int:
@@ -113,6 +104,7 @@ def build_mass_groups(castings: List) -> List[MassGroup]:
         for i in range(n)
     ]
 
+    from core.molding_batch_planner import annual_molds_for_item
     for c in castings:
         mass_kg = float(getattr(c, "mass_with_LPS_kg", 0.0) or 0.0)
         g = groups[mass_group_index(mass_kg)]
@@ -120,6 +112,6 @@ def build_mass_groups(castings: List) -> List[MassGroup]:
         g.annual_qty_pcs += int(getattr(c, "annual_qty_with_brak", 0)
                                or getattr(c, "annual_qty_pcs", 0) or 0)
         g.annual_mass_t += float(getattr(c, "annual_metal_t", 0.0) or 0.0)
-        g.molds_per_year += int(getattr(c, "molds_per_year", 0) or 0)
+        g.molds_per_year += annual_molds_for_item(c)
 
     return [g for g in groups if g.items_count > 0]

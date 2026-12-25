@@ -11,50 +11,19 @@ import math
 REFERENCE_YIELD: float = 37000.0 / 58932.0
 
 
-def calc_metal_charge(
-    annual_output_t: float,
-    brak_pct: float = 5.0,
-    litniki_pribyli_pct: float = 28.9,
-    ugar_pct: float = 5.0,
-) -> float:
-    """Рассчитать годовую металлозавалку по балансу металла.
+@dataclass(frozen=True)
+class MetalBalance:
+    good_t: float
+    gating_t: float
+    reject_t: float
+    liquid_t: float
+    charge_t: float
 
-    Используется формула (1) из обоих эталонных дипломов
-    («Sample Diploma.pdf», п. 3.1; «Sample Diploma 2.pdf», лист 14):
 
-        М = (Г + ЛП + Б) / (100 − У) × 100 %,
-
-    где Г — годное литье на программу, т; ЛП — металл литниковых систем;
-    Б — брак; У — угар, %. Проценты ЛП и Б задаются ОТНОСИТЕЛЬНО годного
-    литья (так их понимает пользователь вкладок «Исходные данные»),
-    поэтому формула эквивалентна:
-
-        М = Г · (1 + ЛП/100 + Б/100) / (1 − У/100)
-
-    Эталонные проверки:
-      • Диплом 1 (37 000 т годного, ЛП=44.1 %, Б=7.2 %, У=5 %):
-        М = (37000 + 16320 + 2666)/0.95 = 58 932 т ✓ (табл. 6, лист 18).
-      • Диплом 2 (64 000 т годного, ЛП=35 %, Б=6.75 %, У=5 %):
-        М = (64000 + 22400 + 4320)/0.95 = 95 494 т ✓ (лист 14).
-      • При настройках проекта по умолчанию (ЛП=28.9 %, Б=5 %,
-        У=5 %) на 37 000 т формула даёт ≈52 151 т. Это НЕ эталон
-        диплома 1: там ЛП=16 320 т и Б=2 666 т, соответствующие
-        другим процентам. Нельзя приписывать настройкам по умолчанию
-        эталонные 58 932 т или число печей без нового расчёта.
-
-    Args:
-        annual_output_t: годовой выпуск годных отливок, т
-        brak_pct: процент брака от годного литья, %
-        litniki_pribyli_pct: процент литников и прибылей от годного литья, %
-        ugar_pct: процент угара, %
-
-    Returns:
-        Годовая металлозавалка, т
-
-    Raises:
-        ValueError: если масса или проценты некорректны, отрицательны,
-            не являются конечными числами или угар достигает 100 %.
-    """
+def metal_balance(annual_output_t: float, brak_pct: float = 5.0,
+                  litniki_pribyli_pct: float = 28.9,
+                  ugar_pct: float = 5.0) -> MetalBalance:
+    """Брак и ЛПС заданы от годного, угар от завалки. Все массы в т/год."""
     # Reject invalid source values rather than producing a plausible
     # physical quantity from a negative percentage or NaN. These guards
     # also run for zero output, so bad input never masquerades as zero.
@@ -69,16 +38,29 @@ def calc_metal_charge(
             raise ValueError(f"Некорректный параметр «{name}»: {value}")
     if ugar_pct >= 100:
         raise ValueError(f"Некорректный процент угара: {ugar_pct}%")
-    if annual_output_t == 0:
-        return 0.0
-    ug = ugar_pct / 100.0
+    gating = annual_output_t * litniki_pribyli_pct / 100.0
+    reject = annual_output_t * brak_pct / 100.0
+    liquid = annual_output_t + gating + reject
+    charge = liquid / (1.0 - ugar_pct / 100.0)
+    if not math.isfinite(charge):
+        raise ValueError("Переполнение баланса металла")
+    return MetalBalance(annual_output_t, gating, reject, liquid, charge)
 
-    lp = annual_output_t * litniki_pribyli_pct / 100.0   # металл ЛПС, т
-    br = annual_output_t * brak_pct / 100.0              # брак, т
-    return (annual_output_t + lp + br) / (1.0 - ug)
+
+def project_balance(project) -> MetalBalance:
+    """При изменении программы сохранённые итоги могут уже устареть."""
+    return metal_balance(project.annual_output_t, getattr(project, "brak_pct", 5.0),
+                         getattr(project, "litniki_pribyli_pct", 28.9),
+                         getattr(project, "ugar_pct", 5.0))
 
 
-#: Эталонные сценарии из образцов дипломов (для проверки и пресетов UI).
+def calc_metal_charge(annual_output_t: float, brak_pct: float = 5.0,
+                      litniki_pribyli_pct: float = 28.9,
+                      ugar_pct: float = 5.0) -> float:
+    return metal_balance(annual_output_t, brak_pct, litniki_pribyli_pct, ugar_pct).charge_t
+
+
+#: Примеры исходных данных из дипломов. Опубликованные итоги могут быть округлены.
 #: Проценты ЛП и брака — ОТНОСИТЕЛЬНО годного литья (выведены из тоннажа
 #: таблиц баланса металла каждого диплома).
 DIPLOMA_REFERENCE_SCENARIOS: dict[str, dict[str, float]] = {
@@ -120,3 +102,29 @@ class MeltingCalculation:
     # Результаты расчета
     furnace_count: int  # Количество печей
     load_factor: float  # Коэффициент загрузки
+
+
+def check_program_balance(project, rows):
+    """Сверить независимые потоки. Не подгонять надбавки под таблицу."""
+    if not rows:
+        return []
+    expected = project_balance(project)
+    errors = []
+
+    def compare(label, actual, target):
+        # Допуск отчётности 0,001 т и численная погрешность суммирования.
+        if not math.isclose(actual, target, abs_tol=0.001, rel_tol=1e-9):
+            errors.append(f"{label}. По ведомости {actual:,.3f} т, по проекту "
+                          f"{target:,.3f} т. Разница {actual-target:+,.3f} т/год.")
+
+    if all(c.pouring_mass_kg > 0 and c.molds_per_year > 0 for c in rows):
+        compare("Заливка", math.fsum(c.pouring_mass_kg * c.molds_per_year
+                                     for c in rows) / 1000, expected.liquid_t)
+    if all(c.mass_casting_kg > 0 and c.annual_qty_with_brak > 0 for c in rows):
+        compare("Отливки без ЛПС с браком",
+                math.fsum(c.mass_casting_kg * c.annual_qty_with_brak
+                          for c in rows) / 1000, expected.good_t + expected.reject_t)
+        if all(c.annual_qty_pcs > 0 and c.good_qty_known for c in rows):
+            compare("Годное", math.fsum(c.mass_casting_kg * c.annual_qty_pcs
+                                        for c in rows) / 1000, expected.good_t)
+    return errors

@@ -242,6 +242,8 @@ class CoreCalculator:
             ``_load_factor``, ``_hours_required``, ``_cores_required``
         """
         candidates: List[Dict[str, Any]] = []
+        if annual_cores <= 0:
+            return []
         for machine in self._all_machines():
             app = machine.get("applicable_for", {})
             if material_category not in app.get("materials", []):

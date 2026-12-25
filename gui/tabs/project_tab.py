@@ -341,7 +341,7 @@ class ProjectTab(QWidget):
 
         self.spin_annual = QDoubleSpinBox()
         self.spin_annual.setRange(0, 1_000_000)
-        self.spin_annual.setDecimals(0)
+        self.spin_annual.setDecimals(4)
         self.spin_annual.setSuffix(" т/год")
         self.spin_annual.setSingleStep(1000)
         self.spin_annual.valueChanged.connect(self._on_program_changed)
@@ -401,28 +401,41 @@ class ProjectTab(QWidget):
 
         self.spin_brak = QDoubleSpinBox()
         self.spin_brak.setRange(0, 50)
-        self.spin_brak.setDecimals(1)
+        self.spin_brak.setDecimals(4)
         self.spin_brak.setValue(5.0)
         self.spin_brak.setSuffix(" %")
         self.spin_brak.valueChanged.connect(self._on_losses_changed)
 
         self.spin_lp = QDoubleSpinBox()
         self.spin_lp.setRange(0, 100)
-        self.spin_lp.setDecimals(1)
+        self.spin_lp.setDecimals(4)
         self.spin_lp.setValue(28.9)
         self.spin_lp.setSuffix(" %")
         self.spin_lp.valueChanged.connect(self._on_losses_changed)
 
         self.spin_ugar = QDoubleSpinBox()
         self.spin_ugar.setRange(0, 50)
-        self.spin_ugar.setDecimals(1)
+        self.spin_ugar.setDecimals(4)
         self.spin_ugar.setValue(5.0)
         self.spin_ugar.setSuffix(" %")
         self.spin_ugar.valueChanged.connect(self._on_losses_changed)
 
-        form.addRow("Брак:", self.spin_brak)
-        form.addRow("Литники и прибыли:", self.spin_lp)
-        form.addRow("Угар:", self.spin_ugar)
+        self.spin_repair = QDoubleSpinBox()
+        self.spin_repair.setRange(0, 1000000)
+        self.spin_repair.setDecimals(4)
+        self.spin_repair.setSpecialValueText("Не задана")
+        self.spin_repair.editingFinished.connect(self._on_fresh_changed)
+        form.addRow("Ремонтная ёмкость с учётом типа печи, рем. ед./т:", self.spin_repair)
+        self.spin_fresh = QDoubleSpinBox()
+        self.spin_fresh.setRange(-1, 100)
+        self.spin_fresh.setSpecialValueText("Не задана")
+        self.spin_fresh.setSuffix(" %")
+        self.spin_fresh.setValue(-1)
+        self.spin_fresh.editingFinished.connect(self._on_fresh_changed)
+        form.addRow("Свежий песок от оборота смеси:", self.spin_fresh)
+        form.addRow("Брак от годного:", self.spin_brak)
+        form.addRow("Литники и прибыли от годного:", self.spin_lp)
+        form.addRow("Угар от завалки:", self.spin_ugar)
         return g
 
     def _build_castings_group(self) -> QGroupBox:
@@ -554,6 +567,8 @@ class ProjectTab(QWidget):
         self.spin_brak.setValue(p.brak_pct)
         self.spin_lp.setValue(p.litniki_pribyli_pct)
         self.spin_ugar.setValue(p.ugar_pct)
+        self.spin_fresh.setValue(p.fresh_sand_pct)
+        self.spin_repair.setValue(p.repair_units_per_t)
 
         # Выбрать сплав по умолчанию (сталь 20Л)
         if not p.selected_alloy_id:
@@ -668,6 +683,13 @@ class ProjectTab(QWidget):
         self.project.time_funds_verified = False
         self.project_changed.emit()
 
+    def _on_fresh_changed(self):
+        if self.spin_fresh.value() < 0:
+            self.spin_fresh.setValue(-1)
+        self.project.fresh_sand_pct = self.spin_fresh.value()
+        self.project.repair_units_per_t = self.spin_repair.value()
+        self._on_losses_changed()
+
     def _on_losses_changed(self) -> None:
         if self._building:
             return
@@ -712,6 +734,8 @@ class ProjectTab(QWidget):
             message = (
                 f"Загружено позиций: {len(items)}\n"
                 f"Заливка по программе: {self.project.total_castings_mass_t():.2f} т/год")
+            from core.melting.metal_balance import check_program_balance
+            preview.warnings[:0] = check_program_balance(self.project, items)
             if preview.warnings:
                 notes = "\n".join(preview.warnings[:12])
                 remaining = len(preview.warnings) - 12

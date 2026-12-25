@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 
 from config import COLORS
 from core.project import Project
-from core.melting import calc_metal_charge
+from core.melting.metal_balance import project_balance
 from core.equipment_selector import EquipmentSelector
 from core.user_choices import UserChoices
 from gui.widgets.equipment_picker import EquipmentPicker
@@ -105,7 +105,7 @@ class MeltingTab(QWidget):
         outer.addWidget(scroll, 1)
 
         # ── Блок «Расчёт металлозавалки» ──
-        charge_box = QGroupBox("Расчёт годовой металлозавалки (баланс металла, табл. 6 диплома)")
+        charge_box = QGroupBox("Расчёт годовой металлозавалки (баланс металла)")
         charge_box.setStyleSheet(GROUP_STYLE)
         grid = QGridLayout(charge_box)
         grid.setContentsMargins(12, 12, 12, 12)
@@ -247,12 +247,9 @@ class MeltingTab(QWidget):
         «Пересчитать». Сохранённый ранее выбор пользователя восстанавливается.
         """
         output = float(self.project.annual_output_t)
-        charge = calc_metal_charge(
-            output,
-            brak_pct=self.project.brak_pct,
-            litniki_pribyli_pct=self.project.litniki_pribyli_pct,
-            ugar_pct=self.project.ugar_pct,
-        )
+        balance = project_balance(self.project)
+        charge = balance.charge_t
+        self.project.liquid_metal_t = balance.liquid_t
         self.project.metal_charge_t = charge
         fund = self._working_hours()
 
@@ -280,6 +277,10 @@ class MeltingTab(QWidget):
             top_n=5,
         )
         self._current_options = options
+        if not options:
+            self._selected = {}
+            for label in self._result_labels.values():
+                label.setText("—")
 
         saved = self.choices.get_equipment_choice(self.project.project_id) or {}
         saved_id = saved.get("equipment_id")
@@ -352,6 +353,8 @@ class MeltingTab(QWidget):
         """
         return {
             "metal_charge_t": round(self.project.metal_charge_t, 1),
+            "furnace_capacity_t": self._selected.get("specs", {}).get("capacity_t"),
+            "liquid_metal_t": self.project.liquid_metal_t,
             "furnace_name": self._selected.get("name", ""),
             "furnace_count": int(self._selected.get("_num_required", 0)),
             "load_factor": float(self._selected.get("_load_factor", 0.0)),

@@ -165,25 +165,10 @@ def calc_department_masses(
         при ненулевом угаре металлозавалка больше жидкого металла ровно
         в ``100/(100−У)`` раз — это и есть эталонное соотношение.
     """
-    if annual_output_t <= 0:
-        return {
-            "liquid_metal_t": 0.0, "casting_count_t": 0.0,
-            "clean_casting_t": 0.0, "gating_t": 0.0,
-            "scrap_return_t": 0.0, "metal_charge_t": 0.0,
-        }
-    ug = ugar_pct / 100.0
-    if not (0.0 <= ug < 1.0):
-        raise ValueError(f"Некорректный процент угара: {ugar_pct}%")
-
-    from core.melting import calc_metal_charge  # единый источник формулы (1)
-
-    gating = annual_output_t * litniki_pribyli_pct / 100.0
-    scrap = annual_output_t * brak_pct / 100.0
-    liquid = annual_output_t + gating + scrap
-    # Металлозавалка считается той же функцией, что и в плавильном
-    # отделении, — иначе баланс цеха расходился бы с подбором печей.
-    metal_charge = calc_metal_charge(annual_output_t, brak_pct,
-                                     litniki_pribyli_pct, ugar_pct)
+    from core.melting.metal_balance import metal_balance
+    balance = metal_balance(annual_output_t, brak_pct, litniki_pribyli_pct, ugar_pct)
+    gating, scrap = balance.gating_t, balance.reject_t
+    liquid, metal_charge = balance.liquid_t, balance.charge_t
     return {
         "liquid_metal_t": round(liquid, 1),
         "casting_count_t": round(liquid, 1),
@@ -466,6 +451,9 @@ class CleaningCalculator:
         avg_mass_kg: float = DEFAULT_UNIT_MASS_KG,
         k_uneven: float = 1.3,
         top_n: int = 5,
+        max_mass_kg: float = 0.0,
+        per_mold_kg: float = 0.0,
+        per_piece_kg: float = 0.0,
     ) -> List[Dict[str, Any]]:
         """Подобрать оборудование для одной позиции техпроцесса.
 
@@ -498,9 +486,11 @@ class CleaningCalculator:
         low_load_rejected: List[Tuple[str, float]] = []
         for machine in self._all_machines():
             if not self._is_suitable(machine, operation, material_category,
-                                     mass_for_filter):
+                                     max_mass_kg or mass_for_filter):
                 continue
-            prod = self.hourly_tonnage(machine, mass_for_filter)
+            specs = machine.get("specs", {})
+            weight = per_piece_kg if specs.get("productivity_pieces_h") else per_mold_kg
+            prod = self.hourly_tonnage(machine, weight or mass_for_filter)
             if prod <= 0:
                 continue
             # Коэффициент использования учитываем в знаменателе фонда
@@ -609,6 +599,8 @@ class CleaningCalculator:
         k_uneven: float = 1.3,
         top_n: int = 5,
         selected_ids: Optional[Dict[str, str]] = None,
+        max_mass_kg: float = 0.0,
+        annual_pieces: int = 0,
     ) -> Dict[str, Any]:
         """Рассчитать всё отделение обрубки, очистки и термообработки.
 
@@ -670,6 +662,9 @@ class CleaningCalculator:
                 fund_hours=fund_hours,
                 material_category=material_category,
                 avg_mass_kg=avg_mass_kg,
+                max_mass_kg=max_mass_kg,
+                per_mold_kg=tonnage * 1000 / annual_molds if annual_molds else 0,
+                per_piece_kg=tonnage * 1000 / annual_pieces if annual_pieces else 0,
                 k_uneven=k_uneven,
                 top_n=top_n,
             )
@@ -739,16 +734,12 @@ def calc_cleaning(
     castings: List[Any] = list(getattr(project, "castings", []) or [])
     masses_from_items = sum(float(getattr(c, "mass_with_LPS_kg", 0.0) or 0.0)
                             for c in castings)
-    # Средняя масса считается по числу ФОРМ каждой позиции (взвешивание),
-    # иначе редкая крупная отливка завышает средний вес и занижает число
-    # штук в штуко-часовых позициях (обрубка/зачистка).
-    mold_weights = sum(int(getattr(c, "molds_per_year", 0) or 0)
-                       for c in castings)
-    if castings and mold_weights > 0:
-        avg_mass = sum(
-            float(getattr(c, "mass_with_LPS_kg", 0.0) or 0.0)
-            * int(getattr(c, "molds_per_year", 0) or 0)
-            for c in castings) / mold_weights
+    from core.molding_batch_planner import annual_molds_for_item
+    rows = [(c, annual_molds_for_item(c)) for c in castings]
+    weights = [(c, n * (getattr(c, "castings_per_mold", 1) or 1)) for c, n in rows]
+    pieces = sum(n for _, n in weights)
+    if pieces > 0:
+        avg_mass = sum(c.mass_with_LPS_kg * n for c, n in weights) / pieces
     elif castings:
         avg_mass = masses_from_items / len(castings)
     else:
@@ -758,21 +749,12 @@ def calc_cleaning(
     # Для фильтра «по массе отливки» используем максимум программы.
     avg_mass_for_filter = max_mass if max_mass > 0 else avg_mass
 
-    annual_molds = 0
-    for c in castings:
-        annual_molds += int(getattr(c, "molds_per_year", 0) or 0)
-
+    annual_molds = sum(n for _, n in rows)
     category = _alloy_category(str(getattr(project, "selected_alloy_id", "")))
     cores_per_mold = calc_avg_cores_per_mold(castings) if castings else _CPM
-    # Средневзвешенная масса стержня по программе (по числу стержней), а не
-    # «средняя на форму»: иначе лёгкие многоствержневые позиции вытягивают
-    # тоннаж выбивки вниз.
-    n_cores = sum(int(getattr(c, "cores_count", 0) or 0) * int(
-        getattr(c, "molds_per_year", 0) or 0) for c in castings)
-    core_mass_sum = sum(float(getattr(c, "core_mass_kg", 0.0) or 0.0) * int(
-        getattr(c, "cores_count", 0) or 0) * int(
-        getattr(c, "molds_per_year", 0) or 0) for c in castings)
-    avg_core_mass_kg = core_mass_sum / n_cores if n_cores > 0 else 0.0
+    from core.sand_prep import annual_core_mass_t
+    n_cores = sum(getattr(c, "cores_count", 0) * n for c, n in rows)
+    avg_core_mass_kg = annual_core_mass_t(project, rows) * 1000 / n_cores if n_cores else 0.0
 
     result = calc.calc_department(
         annual_output_t=float(getattr(project, "annual_output_t", 0.0) or 0.0),
@@ -785,10 +767,12 @@ def calc_cleaning(
         # avg_mass == 0 означает «номенклатуры нет» — пусть find_for_operation
         # сам оценит массу по тоннажу, а не подставляет жёстко 10 кг.
         avg_mass_kg=avg_mass,
+        max_mass_kg=avg_mass_for_filter,
+        annual_pieces=pieces,
         cores_per_mold=cores_per_mold,
         avg_core_mass_kg=avg_core_mass_kg,
         annual_molds=annual_molds,
-        ugar_pct=float(getattr(project, "ugar_pct", 5.0) or 5.0),
+        ugar_pct=float(getattr(project, "ugar_pct", 5.0)),
         top_n=top_n,
         selected_ids=selected_ids,
     )
