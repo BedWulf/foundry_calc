@@ -57,6 +57,10 @@ def test_sch25_program_after_opening_and_editing(tmp_path):
         assert report.pouring_schedule["trips"] == 15741
         assert report.pouring_schedule["hours"] == pytest.approx(3935.25)
         assert win.tabs["summary_tab"].pouring_table.rowCount() == 10
+        assert report.pouring_schedule["pace"]["upper"] == 48
+        assert report.pouring_schedule["pace"]["minimum_working"] == 11
+        assert any("10 из 10" in msg for msg in report.evidence_blockers)
+        assert win.tabs["summary_tab"].pace_table.rowCount() == 10
         transport = win.tabs["transport_tab"]
         transport.ladle_count.setValue(10)
         result = win.tabs["summary_tab"]._result
@@ -65,6 +69,21 @@ def test_sch25_program_after_opening_and_editing(tmp_path):
         assert result.shift_has_deficit and not result.ready
         transport.payload.setValue(95)
         assert win.tabs["summary_tab"]._result.pouring_schedule["minimum_working"] == 11
+        transport.ladle_count.setValue(11)
+        assert not win.tabs["summary_tab"]._result.pouring_schedule["pace"]["fits"]
+        transport.ladle_count.setValue(12)
+        win.tabs["molding_tab"].target_pace.setValue(64)
+        pace = win.tabs["summary_tab"]._result.pouring_schedule["pace"]
+        assert pace["target_ok"] and pace["target_hours"] == pytest.approx(3281.67708333)
+        assert pace["peak_t_h"] == pytest.approx(12.672)
+        assert pace["minimum_working"] == 12
+        melt = win.tabs["melting_tab"]
+        assert melt.get_summary()["capacity_liquid_t_h"] == pytest.approx(15.2)
+        melt.rate_basis.setCurrentIndex(1)
+        assert melt.get_summary()["furnace_id"] == "VPZh-3"
+        assert melt.get_summary()["capacity_charge_t_h"] == pytest.approx(16/.95)
+        assert win.tabs["summary_tab"]._result.shift_rows[0]["available"] == pytest.approx(128)
+        assert win.tabs["summary_tab"]._result.pouring_schedule["liquid_t_h"] == pytest.approx(16)
         tab = win.tabs["project_tab"]
         tab.spin_fresh.setValue(5)
         tab.spin_fresh.editingFinished.emit()
@@ -77,7 +96,9 @@ def test_sch25_program_after_opening_and_editing(tmp_path):
         assert win.tabs["summary_tab"].pouring_table.rowCount() == 0
         assert win._write_project_to(path)
         assert win._load_project_from_path(path)
-        assert win.tabs["transport_tab"].ladle_count.value() == 10
+        assert win.tabs["transport_tab"].ladle_count.value() == 12
+        assert win.tabs["melting_tab"].rate_basis.currentData() == "liquid"
+        assert win.tabs["molding_tab"].target_pace.value() == 64
         assert win.tabs["transport_tab"].payload.value() == 95
     finally:
         win.deleteLater()

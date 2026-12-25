@@ -149,6 +149,11 @@ def _validate_project(data: Any) -> Project:
         val = payload.get(key)
         if val is not None and (type(val) not in (int, float) or val < 0):
             raise ProjectFileError(f"Недопустимое значение {key}")
+    if not 0 <= payload.get("molding_target_molds_h", 0) <= 10000:
+        raise ProjectFileError("Недопустимый общий темп линии")
+    if any(not isinstance(key, str) or not key or val not in ("charge", "liquid")
+           for key, val in payload.get("furnace_rate_basis", {}).items()):
+        raise ProjectFileError("Неизвестная база производительности печи")
     if not 0 <= payload.get("ladle_working_count", 0) <= 10000:
         raise ProjectFileError("Недопустимое число рабочих ковшей")
     if not 0 <= payload.get("ladle_cycle_min", 0) <= 10000:

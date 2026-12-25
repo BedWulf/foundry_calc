@@ -208,6 +208,30 @@ class SummaryTab(QWidget):
         self.pouring_table.setMinimumHeight(190)
         group_layout.addWidget(self.pouring_table)
         layout.addWidget(group)
+        pace_group = QGroupBox("Единый темп для всех партий · пределы в формах в час")
+        pace_group.setStyleSheet(GROUP_STYLE)
+        pace_layout = QVBoxLayout(pace_group)
+        self.pace_label = QLabel()
+        self.pace_label.setWordWrap(True)
+        pace_layout.addWidget(self.pace_label)
+        self.pace_table = QTableWidget(0, 8)
+        self.pace_table.setHorizontalHeaderLabels([
+            "Отливка", "Расход, т/ч", "Плавка", "Ковши", "Предел", "Ограничение",
+            "Ковшей по такту", "По мощности"])
+        self.pace_table.setStyleSheet(TABLE_STYLE)
+        self.pace_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.pace_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        self.pace_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.pace_table.setMinimumHeight(190)
+        pace_layout.addWidget(self.pace_table)
+        layout.addWidget(pace_group)
+        sources = QGroupBox("Проверка источников")
+        sources_layout = QVBoxLayout(sources)
+        self.source_details = QLabel()
+        self.source_details.setTextFormat(Qt.PlainText)
+        self.source_details.setWordWrap(True)
+        sources_layout.addWidget(self.source_details)
+        layout.addWidget(sources)
 
         # ── Предупреждения ─────────────────────────────────────────────
         self.warn_label = QLabel("")
@@ -337,7 +361,8 @@ class SummaryTab(QWidget):
                 str(entry.get("stream", "")),
                 f"{demand:,.1f} {unit}" if demand is not None else "—",
                 f"{available:,.1f} {unit}" if available is not None else "—",
-                status_labels.get(entry.get("status"), "Не проверено"),
+                ("По смене достаточно" if entry.get("status") == "ok" else
+                 status_labels.get(entry.get("status"), "Не проверено")),
                 str(entry.get("note", "")),
             ]
             for j, value in enumerate(row_values):
@@ -354,6 +379,19 @@ class SummaryTab(QWidget):
                 text = f"{val:.2f}" if isinstance(val, float) else str(val)
                 self.pouring_table.setItem(i, j, QTableWidgetItem(text))
         self.pouring_table.resizeRowsToContents()
+        from core.line_pace import pace_text
+        pace = r.pouring_schedule.get("pace") or {}
+        self.pace_label.setText(pace_text(pace))
+        self.pace_table.setRowCount(len(pace.get("rows", [])))
+        for i, b in enumerate(pace.get("rows", [])):
+            values = [b["name"], f"{b['demand_t_h']:.3f}", f"{b['furnace_limit']:.2f}",
+                      f"{b['transport_limit']:.2f}", f"{b['ceiling']:.2f}", b["limiting"],
+                      str(b["working_for_rate"]), "В пределах" if b["ok"] else "Превышение"]
+            for j, value in enumerate(values):
+                self.pace_table.setItem(i, j, QTableWidgetItem(value))
+        self.pace_table.resizeRowsToContents()
+        self.source_details.setText("\n".join(r.evidence_blockers)
+                                    or "Нет замечаний по проверенным полям")
 
         if r.missing_sections:
             messages.append("Разделы без данных: " + ", ".join(r.missing_sections))

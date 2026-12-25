@@ -17,7 +17,8 @@ from core.plant_capacity import calculate_plant_capacity
 from core.casting_audit import audit_castings, audit_casting_technology
 from core.casting_item import CastingItem
 from core.shift_capacity import calculate_shift_stress
-from core.engineering_readiness import audit_calculation_sources
+from core.engineering_readiness import audit_calculation_sources, audit_line_and_transport
+from core.line_pace import check_pace, pace_text
 
 # ----------------------------------------------------------------------
 # Константы оформления экспорта (палитра приложения; для Excel — hex)
@@ -254,6 +255,8 @@ def build_summary(summaries: Dict[str, Dict[str, Any]],
         res.evidence_blockers = audit_calculation_sources(
             project, summaries.get("melting", {}) or {}
         )
+        res.evidence_blockers.extend(audit_line_and_transport(
+            project, summaries.get("molding") or {}, summaries.get("transport") or {}))
         if res.evidence_blockers:
             res.ready = False
             res.warnings.append(
@@ -418,6 +421,8 @@ def build_summary(summaries: Dict[str, Dict[str, Any]],
         try:
             s = calculate_schedule(mold["pouring_plan"], tr.get("ladles"),
                                    melt.get("capacity_charge_t_h"), getattr(project, "ugar_pct", None))
+            s["pace"] = check_pace(s, getattr(project, "molding_target_molds_h", 0))
+            s["rate_basis"] = melt.get("rate_basis")
         except (ValueError, ArithmeticError) as exc:
             res.ready = False
             res.capacity_unverified = True
@@ -429,6 +434,16 @@ def build_summary(summaries: Dict[str, Dict[str, Any]],
                 demand=s["hours"], capacity=s["allowed_hours"], unit="ч/год",
                 status="deficit" if s["deficit"] else "ok",
                 note="С учётом неполных рейсов. Не складывать с оценкой по тоннажу"))
+            pace = s["pace"]
+            res.capacity_rows.append(dict(
+                department="Формовка", stream="Общий темп всех партий",
+                demand=pace["fastest_hours"], capacity=pace["allowed"], unit="ч/год",
+                status="ok" if pace["fits"] else "deficit",
+                note="Наибольший общий темп по линии, плавке и целым формам в ковше"))
+            if not pace["target_ok"]:
+                res.ready = False
+                res.capacity_has_deficit = True
+                res.warnings.append("Единый темп. " + pace_text(pace))
             res.warnings.append(f"Цикл ковша {s['cycle_h'] * 60:g} мин. {s['source']}. "
                                 "Проверьте полезную массу и возможность снижения темпа линии.")
             if s["deficit"]:
@@ -593,7 +608,10 @@ def export_to_excel(result: SummaryResult, path: Path | str) -> Path:
             cell.fill = fill_panel if cell.row == 1 else fill_bg
             cell.font = f_head if cell.row == 1 else f_norm
             cell.border = border
-    evidence_ws.column_dimensions["A"].width = 28
+            if cell.column == 2:
+                cell.alignment = Alignment(wrap_text=True, vertical="center")
+                evidence_ws.row_dimensions[cell.row].height = 16 * (1 + len(str(cell.value)) // 85)
+    evidence_ws.column_dimensions["A"].width = 33
     evidence_ws.column_dimensions["B"].width = 115
     evidence_ws.freeze_panes = "B2"
 
@@ -693,5 +711,44 @@ def export_to_excel(result: SummaryResult, path: Path | str) -> Path:
             sheet.page_setup.fitToWidth = 1
             sheet.page_setup.fitToHeight = 0
             sheet.print_title_rows = "1:4"
+    if schedule and schedule.get("pace"):
+        pace = schedule["pace"]
+        sheet = wb.create_sheet("Единый темп")
+        basis = {"charge": "по завалке", "liquid": "по жидкому металлу"}.get(
+            schedule.get("rate_basis"), "без подтверждения базы")
+        for text, height in [
+            (f"Одна линия · {schedule['line_id']} · проверяемый темп {pace['target']:g} форм/ч", 24),
+            (pace_text(pace), 52),
+            (f"Печи {basis}. Выдача {schedule['liquid_t_h']:.3f} т/ч. "
+             f"Пиковая потребность при проверяемом темпе {pace['peak_t_h']:.3f} т/ч. "
+             f"Фонд {pace['allowed']:.2f} ч, переналадки {pace['setup']:.2f} ч.", 32),
+            ("Ограничения приведены в формах в час. Учитывается пауза после последнего рейса. "
+             "Краны, тепловой режим и регулирование агрегатов требуют отдельной проверки.", 34),
+        ]:
+            sheet.append([text])
+            i = sheet.max_row
+            sheet.merge_cells(start_row=i, end_row=i, start_column=1, end_column=9)
+            sheet.cell(i, 1).alignment = Alignment(wrap_text=True, vertical="center")
+            sheet.row_dimensions[i].height = height
+        sheet.append(["Отливка", "Форм/рейс", "Расход, т/ч", "Плавка", "Ковши", "Общий предел",
+                      "Ограничение", "Ковшей по такту", "По мощности"])
+        for b in pace["rows"]:
+            sheet.append([b["name"], b["per_trip"], b["demand_t_h"], b["furnace_limit"],
+                          b["transport_limit"], b["ceiling"], b["limiting"], b["working_for_rate"],
+                          "В пределах" if b["ok"] else "Превышение"])
+            sheet.cell(sheet.max_row, 1).data_type = "s"
+        for i, width in enumerate([32, 13, 15, 13, 13, 18, 24, 21, 17], 1):
+            sheet.column_dimensions[get_column_letter(i)].width = width
+            sheet.cell(5, i).fill = fill_panel
+            sheet.cell(5, i).font = f_head
+        for row in sheet.iter_rows(min_row=6, min_col=3, max_col=6):
+            for cell in row:
+                cell.number_format = '0.000'
+        sheet.freeze_panes = "B6"
+        sheet.sheet_properties.pageSetUpPr.fitToPage = True
+        sheet.page_setup.orientation = "landscape"
+        sheet.page_setup.fitToWidth = 1
+        sheet.page_setup.fitToHeight = 0
+        sheet.print_title_rows = "1:5"
     wb.save(p)
     return p

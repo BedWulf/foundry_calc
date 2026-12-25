@@ -159,7 +159,8 @@ def build_jobs_from_castings(
             key=f"casting-{pos}", name=name, annual_molds=molds,
             flask_size_mm=str(getattr(c, "flask_size_mm", "")),
             material=material,
-            casting_mass_kg=float(getattr(c, "mass_with_LPS_kg", 0) or 0),
+            # Диапазон массы отливки и металл на всю форму — разные ограничения.
+            casting_mass_kg=float(getattr(c, "mass_casting_kg", 0) or 0),
             pouring_mass_kg=pouring_kg(c),
             batches_per_year=int(getattr(c, "batches_per_year", batches_per_year) or batches_per_year),
             setup_hours_per_batch=float(getattr(c, "setup_hours_per_batch", setup_hours_per_batch)

@@ -7,12 +7,13 @@ def line_input(plan, castings):
     """Многолинейный парк требует общего диспетчера транспорта."""
     if not plan or not plan.feasible or len(plan.lines) != 1:
         return None
+    from core.molding_batch_planner import pouring_kg
     line = plan.lines[0]
     by_key = {f"casting-{i}": item for i, item in enumerate(castings, 1)}
     return dict(line_id=line.equipment_id, allowed_hours=line.allowed_hours,
                 nominal_molds_h=line.nominal_molds_h, campaigns=[
                     dict(name=c.job_name, molds=c.molds, setup_hours=c.setup_hours,
-                         mass_kg=getattr(by_key.get(c.job_key), "pouring_mass_kg", None))
+                         mass_kg=pouring_kg(by_key.get(c.job_key)))
                     for c in line.campaigns])
 
 
@@ -107,7 +108,7 @@ def schedule_text(s):
     delta = s["allowed_hours"] - s["hours"]
     margin = "не хватает" if s["deficit"] else "в запасе"
     minimum = s["minimum_working"]
-    estimate = (f"Расчётный минимум рабочих ковшей {minimum}."
+    estimate = (f"При переменном темпе минимум рабочих ковшей {minimum}."
                 if minimum else "Увеличения парка недостаточно.")
     return (f"{s['working']} рабочих ковшей, {s['trips']} рейсов. "
             f"Требуется {s['hours']:.2f} из {s['allowed_hours']:.2f} ч, "

@@ -87,8 +87,10 @@ class EquipmentSelector:
         material_category: str,
         annual_charge_t: float,
         working_hours: float = 3890,
-        top_n: int = 5,
+        top_n: int | None = 5,
         k_uneven: float = 1.0,
+        rate_basis: Dict[str, str] | None = None,
+        ugar_pct: float = 0.0,
     ) -> List[Dict[str, Any]]:
         """Найти подходящие печи.
         
@@ -96,7 +98,9 @@ class EquipmentSelector:
             material_category: категория материала (steel, cast_iron, aluminum)
             annual_charge_t: годовая металлозавалка, т
             working_hours: действительный годовой фонд времени оборудования, ч
-            top_n: сколько лучших вариантов вернуть
+            top_n: сколько лучших вариантов вернуть, None для всего каталога
+            rate_basis: база т/ч по id печи, charge или liquid
+            ugar_pct: угар как процент завалки
             k_uneven: коэффициент неравномерности потребления металла
                 (по умолчанию 1.0)
             
@@ -109,6 +113,8 @@ class EquipmentSelector:
                for x in (annual_charge_t, k_uneven, working_hours)) or (
                 annual_charge_t < 0 or k_uneven <= 0 or working_hours <= 0):
             raise ValueError("Проверьте завалку, фонд и коэффициент неравномерности")
+        if type(ugar_pct) not in (int, float) or not 0 <= ugar_pct < 100:
+            raise ValueError("Недопустимый угар")
         if annual_charge_t == 0:
             return []
         furnaces = self._all_furnaces()
@@ -129,7 +135,15 @@ class EquipmentSelector:
             if productivity <= 0:
                 continue
 
-            result = calc_furnace_count(annual_charge_t, productivity, working_hours, k_uneven)
+            basis = (rate_basis or {}).get(f["id"], "charge")
+            if basis not in ("charge", "liquid"):
+                raise ValueError("Неизвестная база производительности печи")
+            # Для сравнения парка приводим к одной базе. Из выдачи жидкого
+            # металла повторно угар не вычитается.
+            yield_fraction = 1 - ugar_pct / 100
+            charge_rate = productivity if basis == "charge" else productivity / yield_fraction
+            liquid_rate = productivity if basis == "liquid" else productivity * yield_fraction
+            result = calc_furnace_count(annual_charge_t, charge_rate, working_hours, k_uneven)
             p1_required = result.p1_required
             num_furnaces = result.num_furnaces
             load_factor = result.load_factor
@@ -139,6 +153,9 @@ class EquipmentSelector:
 
             candidates.append({
                 **f,
+                "_rate_basis": basis,
+                "_charge_t_h": charge_rate,
+                "_liquid_t_h": liquid_rate,
                 "_score": score,
                 "_num_required": num_furnaces,
                 "_load_factor": round(load_factor, 3),

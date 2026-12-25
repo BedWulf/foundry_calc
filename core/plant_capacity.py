@@ -106,7 +106,8 @@ def calculate_plant_capacity(
     out.rows.append(_row(
         "Плавильное", "Металлозавалка", melt.get("metal_charge_t"),
         melt.get("capacity_charge_t_year"), "т/год",
-        "Сравнение по завалке, не по массе годного литья"))
+        ("Выдача жидкого металла приведена к эквиваленту завалки по угару"
+         if melt.get("rate_basis") == "liquid" else "Производительность принята по завалке")))
 
     cores = summaries.get("cores") or {}
     # Unknown core counts must NEVER appear as a verified zero demand.

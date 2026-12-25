@@ -42,6 +42,10 @@ class Project:
     # 0 = все реально производящие линии; >0 = ограниченный пик одновременности.
     molding_peak_concurrent_lines: int = 0
 
+    molding_target_molds_h: float = 0.0  # 0 — проверить ориентир по фонду
+    # Для каждой выбранной модели. По умолчанию каталог трактуется по завалке.
+    furnace_rate_basis: Dict[str, str] = field(default_factory=dict)
+
     # Транспорт. Нули означают расчёт по тоннажу и цикл из карточки.
     ladle_working_count: int = 0
     ladle_cycle_min: float = 0.0

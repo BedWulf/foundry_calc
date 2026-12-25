@@ -108,7 +108,11 @@ def audit_calculation_sources(project: Any, melting_summary: Mapping | None = No
         ):
             errors.append(f"{grade}: нет подтверждённого источника и условий для {field}")
     melting = melting_summary or {}
-    if str(melting.get("furnace_id", "")).startswith("VPZh-"):
+    if melting.get("rate_basis") in ("charge", "liquid"):
+        basis = "жидкому металлу" if melting["rate_basis"] == "liquid" else "завалке"
+        errors.append(f"Производительность принята по {basis}. Требуется паспорт "
+                      "конкретной печи с указанием условий и базы измерения")
+    elif str(melting.get("furnace_id", "")).startswith("VPZh-"):
         errors.append("Вагранка ВПЖ. Уточните по паспорту, к чему относится т/ч "
                       "в карточке печи (завалка или жидкий металл)")
     if melting:
@@ -123,3 +127,34 @@ def audit_calculation_sources(project: Any, melting_summary: Mapping | None = No
             for issue in verify_equipment_for_selection(verified, REQUIRED_FURNACE_FIELDS):
                 errors.append(f"Печь {name}: {issue}")
     return errors
+
+
+def audit_line_and_transport(project, molding, transport):
+    """Отдельно проверяем применимость модели и расчётный сценарий."""
+    issues = []
+    plan = molding.get("pouring_plan") or {}
+    models = {c.get("id") for c in (molding.get("park") or []) if isinstance(c, dict)}
+    if plan.get("line_id"):
+        models.add(plan["line_id"])
+    if "KV301" in models:
+        issues.append("КВ301. В табл. 6.2 пособия проекта 50 кг — средняя масса. "
+                      "Баранов и др., с. 68, указывают для Л450А (КВ301) до 50 кг. "
+                      "Подтвердите исполнение линии, массу одной отливки и заливку на форму. "
+                      "Предел 250 кг в каталоге предварительный.")
+        if models == {"KV301"}:
+            values = [getattr(c, "mass_casting_kg", 0) or 0
+                      for c in getattr(project, "castings", [])]
+            above = [m for m in values if m > 50]
+            if above:
+                issues.append(f"КВ301. Выше ориентира 50 кг после обрубки — "
+                              f"{len(above)} из {len(values)} позиций "
+                              f"({min(above):g}–{max(above):g} кг). "
+                              "Распределение по фонду не доказывает совместимость.")
+    if models:
+        issues.append("Формовка. Проверьте диапазон регулирования такта, время охлаждения "
+                      "до выбивки и компоновку модельной плиты с ЛПС.")
+    ladle = transport.get("ladles") or {}
+    if ladle.get("ladle_id"):
+        issues.append(f"Ковш {ladle['ladle_id']}. Нужны данные о полезной массе для выбранного "
+                      "сплава и хронометраж оборота на маршруте с учётом работы крана.")
+    return issues

@@ -246,6 +246,14 @@ class MoldingTab(QWidget):
             "Сценарная проверка одновременной работы; 0 = все линии. "
             "Это не календарный производственный график.")
         form.addRow("Линий одновременно в смену:", self._peak_concurrent)
+        self.target_pace = QDoubleSpinBox()
+        self.target_pace.setRange(0, 10000)
+        self.target_pace.setDecimals(3)
+        self.target_pace.setSpecialValueText("Авто по фонду")
+        self.target_pace.setValue(self.project.molding_target_molds_h)
+        self.target_pace.setKeyboardTracking(False)
+        self.target_pace.setToolTip("Проверка одной линии в сводке. Номинальный пик считается отдельно.")
+        form.addRow("Проверить единый темп, форм/ч", self.target_pace)
         plan_lay.addLayout(form)
         self._park_mode = QComboBox()
         self._park_mode.addItem("Автоматический подбор", "auto")
@@ -281,6 +289,7 @@ class MoldingTab(QWidget):
         self._setup_h.valueChanged.connect(self._on_batch_options_changed)
         self._max_load.valueChanged.connect(self._on_batch_options_changed)
         self._peak_concurrent.valueChanged.connect(self._on_batch_options_changed)
+        self.target_pace.valueChanged.connect(self._on_batch_options_changed)
         self._park_mode.currentIndexChanged.connect(self._on_park_mode_changed)
         self._layout.addStretch()
 
@@ -444,6 +453,7 @@ class MoldingTab(QWidget):
         self.project.molding_setup_h = self._setup_h.value()
         self.project.molding_max_load_factor = self._max_load.value()
         self.project.molding_peak_concurrent_lines = self._peak_concurrent.value()
+        self.project.molding_target_molds_h = self.target_pace.value()
         self._save_park_selection()
         self._broadcast_park_change()
 
@@ -461,6 +471,10 @@ class MoldingTab(QWidget):
             return
         out = [f"Распределено {plan.assigned_molds:,} / {plan.total_molds:,} форм; "
                + ("выполнимо по годовому фонду" if plan.feasible else "НЕ ВЫПОЛНЕНО")]
+        if any(ln.equipment_id == "KV301" and ln.campaigns for ln in plan.lines):
+            out.append("КВ301. Расчёт предварительный. В пособиях 50 кг указаны как средняя "
+                       "масса или как граница для Л450А (КВ301). Лимит 250 кг на форму "
+                       "не подтверждён. См. проверку источников в сводке.")
         for ln in plan.lines:
             out.append(f"{ln.equipment_name} №{ln.instance_no}: "
                        f"{ln.used_hours:.1f}/{ln.allowed_hours:.1f} ч допустимого фонда, "
@@ -602,7 +616,8 @@ class MoldingTab(QWidget):
                         items.append(castings[index])
                     except (ValueError, IndexError):
                         items.append(None)
-                masses = [float(getattr(item, "pouring_mass_kg", 0) or 0)
+                from core.molding_batch_planner import pouring_kg
+                masses = [pouring_kg(item)
                           for item in items]
                 cores = [getattr(item, "cores_count", None) for item in items]
                 shift_lines.append({

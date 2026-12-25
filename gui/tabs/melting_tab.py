@@ -21,7 +21,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGroupBox, QLabel, QPushButton,
-    QGridLayout, QScrollArea, QMessageBox,
+    QGridLayout, QScrollArea, QMessageBox, QComboBox,
 )
 
 from config import COLORS
@@ -198,7 +198,7 @@ class MeltingTab(QWidget):
         self._result_labels: Dict[str, QLabel] = {}
         result_rows = [
             ("furnace", "Принятая печь"),
-            ("capacity", "Ёмкость тигля / производительность"),
+            ("capacity", "Характеристики и выдача парка"),
             ("num_calc", "Расчётное количество печей (P₁)"),
             ("num_adopt", "Принятое количество печей (Nпр)"),
             ("load_factor", "Коэффициент загрузки (Кзагр)"),
@@ -212,6 +212,13 @@ class MeltingTab(QWidget):
             rgrid.addWidget(name_lbl, r, 0)
             rgrid.addWidget(val_lbl, r, 1)
             self._result_labels[key] = val_lbl
+        self.rate_basis = QComboBox()
+        self.rate_basis.addItem("Завалка до угара (исходное допущение)", "charge")
+        self.rate_basis.addItem("Выдача жидкого металла после угара", "liquid")
+        self.rate_basis.setToolTip("Сценарий только для выбранной модели. Уточните по паспорту.")
+        self.rate_basis.currentIndexChanged.connect(self._change_basis)
+        rgrid.addWidget(QLabel("К чему относятся т/ч этой модели"), len(result_rows), 0)
+        rgrid.addWidget(self.rate_basis, len(result_rows), 1)
         self._layout.addWidget(result_box)
         self._layout.addStretch()
 
@@ -237,6 +244,12 @@ class MeltingTab(QWidget):
         """Действительный фонд времени оборудования, ч (из модели проекта)."""
         fund = float(getattr(self.project, "F_equipment_h", 3890) or 3890)
         return fund if fund > 0 else 3890.0
+
+    def _change_basis(self, *_):
+        model = self._selected.get("id")
+        if model:
+            self.project.furnace_rate_basis[model] = self.rate_basis.currentData()
+            self.refresh()
 
     def refresh(self) -> None:
         """Пересчитать завалку и обновить подбор оборудования.
@@ -272,9 +285,11 @@ class MeltingTab(QWidget):
             material_category=category,
             annual_charge_t=charge,
             working_hours=fund,
-            top_n=5,
+            top_n=None,
+            rate_basis=self.project.furnace_rate_basis,
+            ugar_pct=ug,
         )
-        self._current_options = options
+        self.rate_basis.setEnabled(bool(options))
         if not options:
             self._selected = {}
             for label in self._result_labels.values():
@@ -285,7 +300,12 @@ class MeltingTab(QWidget):
         # Если сохранённая печь больше не подходит (сменили материал) — сброс
         if saved_id and not any(o.get("id") == saved_id for o in options):
             saved_id = None
-        self.picker.set_equipment_options(options, selected_id=saved_id)
+        # Выбор сохраняется и при изменении ранга за пределы первой пятёрки.
+        shown = options[:5]
+        if saved_id and not any(o["id"] == saved_id for o in shown):
+            shown[-1] = next(o for o in options if o["id"] == saved_id)
+        self._current_options = shown
+        self.picker.set_equipment_options(shown, selected_id=saved_id)
 
     # ─────────────────────── обработчики ───────────────────────
     def _on_equipment_selected(self, equipment: Dict[str, Any]) -> None:
@@ -298,14 +318,19 @@ class MeltingTab(QWidget):
         capacity = float(specs.get("capacity_t", 0) or 0)
         fund = self._working_hours()
         charge = self.project.metal_charge_t
+        self.rate_basis.blockSignals(True)
+        self.rate_basis.setCurrentIndex(1 if equipment.get("_rate_basis") == "liquid" else 0)
+        self.rate_basis.blockSignals(False)
+        equivalent = equipment.get("_charge_t_h", productivity)
         # Расчётное количество по формуле диплома: P1 = M·kн / (Фд·q), kн=1.0
-        p1 = charge / (fund * productivity) if productivity > 0 and fund > 0 else 0.0
+        p1 = charge / (fund * equivalent) if equivalent > 0 and fund > 0 else 0.0
 
         self._result_labels["furnace"].setText(
             f"{equipment.get('name', '?')}"
             + (" (пользовательская)" if equipment.get("custom") else ""))
         self._result_labels["capacity"].setText(
-            f"{capacity:g} т / {productivity:g} т/ч")
+            ("" if equipment.get("type", "").startswith("cupola") else f"{capacity:g} т / ")
+            + f"{productivity:g} т/ч на печь, {num * equipment.get('_liquid_t_h', 0):.2f} т/ч жидкого металла")
         self._result_labels["num_calc"].setText(f"{p1:.2f} шт")
         self._result_labels["num_adopt"].setText(f"{num} шт")
         color = COLORS["success"] if 0.7 <= load <= 0.85 else COLORS["warning"]
@@ -349,7 +374,12 @@ class MeltingTab(QWidget):
             Словарь с ключами: metal_charge_t, furnace_name, furnace_count,
             load_factor, material_category
         """
+        count = int(self._selected.get("_num_required", 0))
+        rate = self._selected.get("_charge_t_h")
+        output = self._selected.get("_liquid_t_h")
         return {
+            "rate_basis": self._selected.get("_rate_basis"),
+            "capacity_liquid_t_h": output * count if output else None,
             "metal_charge_t": self.project.metal_charge_t,
             "furnace_id": self._selected.get("id", ""),
             "furnace_type": self._selected.get("type", ""),
@@ -359,16 +389,7 @@ class MeltingTab(QWidget):
             "furnace_count": int(self._selected.get("_num_required", 0)),
             "load_factor": float(self._selected.get("_load_factor", 0.0)),
             "material_category": self._material_category(),
-            "capacity_charge_t_year": (
-                float(self._selected.get("specs", {}).get("productivity_t_h", 0) or 0)
-                * int(self._selected.get("_num_required", 0))
-                * self._working_hours()
-                if self._selected.get("id") else None),
+            "capacity_charge_t_year": rate * count * self._working_hours() if rate else None,
             "effective_fund_h": self._working_hours(),
-            "capacity_charge_t_h": (
-                float(self._selected.get("specs", {}).get("productivity_t_h", 0) or 0)
-                * int(self._selected.get("_num_required", 0))
-                if self._selected.get("id") and
-                float(self._selected.get("specs", {}).get("productivity_t_h", 0) or 0) > 0
-                else None),
+            "capacity_charge_t_h": rate * count if rate else None,
         }
