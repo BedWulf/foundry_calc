@@ -310,6 +310,10 @@ def build_summary(summaries: Dict[str, Dict[str, Any]],
             _i(melt, "furnace_count"), _f(melt, "load_factor"),
             f"Металлозавалка {res.metal_charge_t:,.0f} т/год")
     if mold:
+        for message in mold.get("batch_plan_warnings", []):
+            if "ИЛ225" in message or "переналад" in message.lower():
+                res.ready = False
+                res.warnings.append(message)
         if mold.get("batch_plan_feasible") is False and getattr(project, "castings", None):
             res.ready = False
             shortage = _i(mold, "annual_molds_total") - _i(mold, "assigned_molds")

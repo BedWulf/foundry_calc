@@ -9,6 +9,9 @@
   "lines": [
     {
       "id": "IL-225",
+      "has_shakeout": true,
+      "integrated_source": "references/Methodical.pdf, PDF с. 93, рис. 6.1, поз. 4.",
+      "variant_note": "Таблица 6.1 описывает семейство ИЛ225. Диапазон 60–100 кг не даёт предельную массу для конкретного исполнения. Проверьте 70 кг и высоты опок по паспорту.",
       "name": "АФЛ ИЛ-225",
       "type": "автоматическая формовочная линия",
       "description": "Линия для изготовления отливок из чугуна и стали в сырых песчано-глинистых формах с опками 900×600 мм. НИИТракторосельхозмаш / Сиблитмаш, Автолитмаш.",
@@ -23,6 +26,7 @@
         ],
         "nominal_productivity_molds_h": 240,
         "max_mold_metal_kg": 70,
+        "workers_per_shift": 10,
         "pressing_force_kn": 2350,
         "mix_consumption_m3_h": [
           75,
@@ -44,6 +48,13 @@
         "recommended": true
       },
       "provenance": {
+        "workers_per_shift": {
+          "source_type": "textbook",
+          "source_document": "references/Methodical.pdf, табл. 6.1",
+          "source_page": 143,
+          "verification_status": "unverified",
+          "verified_at": null
+        },
         "flask_size_mm": {
           "source_type": "unknown",
           "source_document": null,

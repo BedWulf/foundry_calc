@@ -274,6 +274,9 @@ def calc_molding(
                 group.planned_line_ids = tuple(sorted(ids))
                 if ids:
                     group.method = "АФЛ в опоках · " + ", ".join(sorted(ids))
+        if batch_plan:
+            batch_plan.warnings.extend(card["variant_note"] for card in options
+                                       if card.get("variant_note"))
         if "KV301" in by_model:
             batch_plan.warnings.append(
                 "КВ301. Предел 250 кг на форму требует проверки по паспорту. "

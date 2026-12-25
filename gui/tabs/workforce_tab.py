@@ -241,9 +241,13 @@ class WorkforceTab(QWidget):
         transport = deps.get("transport") or {}
         if "cranes_total" in transport:
             kwargs["cranes"] = transport["cranes_total"]
-        wh = deps.get("warehouses")
-        if wh:
-            kwargs["warehouses"] = wh
+        # Склад инструмента сам зависит от численности. Считать активные
+        # склады из программы текущего шага, не брать предыдущую сводку.
+        from core.warehouse import calc_warehouse_requirements
+        kwargs["warehouses"] = [
+            req for req in calc_warehouse_requirements(self.project, workers_total=0)
+            if req.area_norm_hint_m2
+        ]
         result = calc_workforce(self.project, **kwargs)
         self._result = result
 

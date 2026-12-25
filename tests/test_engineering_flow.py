@@ -140,6 +140,23 @@ class TestEngineeringFlow(unittest.TestCase):
         self.assertFalse(report.ready)
         self.assertTrue(any("Заливка" in w and "-3.000" in w for w in report.warnings))
 
+    def test_ladles_can_cover_year_but_not_available_line_hours(self):
+        from core.plant_capacity import calculate_plant_capacity
+        summary = {
+            "molding": {"line_count": 1, "batch_plan_feasible": True,
+                        "single_line_allowed_hours": 3890 * .85},
+            "transport": {"ladles": {"working": 9, "capacity_t": 2.5,
+                          "cycle_time_h": 137 / 60, "fund_h": 3890, "liquid_metal_t": 37800}}}
+        rows = calculate_plant_capacity(summary, project()).rows
+        self.assertEqual(next(r for r in rows if "Развозка" in r.stream).status, "ok")
+        row = next(r for r in rows if "без буфера" in r.stream)
+        self.assertAlmostEqual(row.demand, 3836)
+        self.assertEqual(row.capacity, 3306.5)
+        self.assertEqual(row.status, "deficit")
+        summary["molding"]["line_count"] = 2
+        self.assertFalse(any("без буфера" in r.stream
+                             for r in calculate_plant_capacity(summary, project()).rows))
+
     def test_staff_use_real_park_and_keep_zero(self):
         p = project()
         p.repair_units_per_t = 2
@@ -154,6 +171,8 @@ class TestEngineeringFlow(unittest.TestCase):
         self.assertEqual(counts["Оператор смешивающих установок"].per_shift, 4)
         self.assertEqual(counts["Обрубщик/чистильщик"].per_shift, 3)
         self.assertEqual(counts["Крановщик"].total, 5)
+        self.assertEqual(counts["Кладовщик"].per_shift, 6)
+        self.assertEqual(counts["Кладовщик"].total, 13)
         self.assertEqual(result.repair_units_total, 120)
         self.assertEqual(list_count(1, 1.0000001, 1), 2)
 

@@ -1,6 +1,6 @@
 """Расчёт складского хозяйства литейного цеха (раздел «Склады»).
 
-Логика опирается на оба дипломных примера и методичку:
+Метод расчёта складов и используемые допущения
 
 * Годовые потребности в материалах считаются от металлозавалки
   ``calc_metal_charge`` (шихта) и от годового объёма песчано-глинистых
@@ -8,7 +8,7 @@
 * Требуемая разовая вместимость склада — по формуле запаса:
   ``Q_скл = G_год / 365 * T_xран / K_neer``, где ``G_год`` — годовой расход,
   ``T_xран`` — норма хранения в сутках, ``K_neer`` — коэффициент
-  неравномерности потребления (методичка, дипломы, табл. 14/15).
+  неравномерности. Базу суток и положение коэффициента уточнить по заданию.
 * Площадь склада — подбором единиц хранения из справочника
   ``data/equipment/warehouse_equip.json`` (вместимость ед. × площадь ед.).
 * Склады опок, модельной оснастки и инструмента — по удельным нормативам
@@ -82,7 +82,7 @@ MAX_AREA_OVERNORM_RATIO: float = 2.5
 
 @dataclass
 class WarehouseRequirement:
-    """Норматив одного склада: запас, вместимость и эталонная площадь."""
+    """Норматив одного склада: запас, вместимость и расчётная площадь."""
 
     key: str
     title: str
@@ -91,7 +91,7 @@ class WarehouseRequirement:
     storage_days: Optional[float]   # норма хранения, сутки
     k_irregularity: float
     required_capacity_t: Optional[float]  # требуемая разовая вместимость, т
-    area_norm_hint_m2: Optional[float]    # эталонная (нормативная) площадь, м²
+    area_norm_hint_m2: Optional[float]    # расчётная площадь, м²
     unit: str = "т"                 # единица запаса ("т" или иное)
 
 
@@ -261,7 +261,8 @@ def calc_warehouse_requirements(
     tools_area = max(workers * TOOLS_AREA_M2_PER_WORKER, 40.0)
     reqs.append(WarehouseRequirement(
         key="tools", title=WAREHOUSE_TITLES["tools"],
-        basis=f"≈{workers:,.0f} рабочих мест × {TOOLS_AREA_M2_PER_WORKER} м²",
+        basis=(("Оценка по тоннажу" if workers_total is None else "Списочная численность")
+               + f" {workers:,.0f} чел. × {TOOLS_AREA_M2_PER_WORKER} м²/чел."),
         annual_need_t=None, storage_days=None, k_irregularity=1.0,
         required_capacity_t=None, area_norm_hint_m2=math.ceil(tools_area),
         unit="раб. место",

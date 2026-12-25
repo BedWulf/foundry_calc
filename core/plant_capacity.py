@@ -171,6 +171,18 @@ def calculate_plant_capacity(
         out.rows.append(_row(
             "Транспорт", "Развозка жидкого металла ковшами", demand, annual,
             "т/год", "Теоретическая ёмкость по рабочим ковшам, циклу и фонду"))
+        # При единственной линии всё заданное количество металла должно
+        # поступить на неё за доступное время. Нижняя граница без буфера.
+        allowed = _num(mold.get("single_line_allowed_hours"))
+        if (mold.get("line_count") == 1 and mold.get("batch_plan_feasible")
+                and allowed and None not in (n, cap, hours, cycle, demand)
+                and cycle > 0 and n > 0 and cap > 0 and hours > 0):
+            minimum = demand * cycle / (n * cap)
+            out.rows.append(_row(
+                "Транспорт", "Подача ковшами на одну линию без буфера",
+                minimum, min(allowed, hours), "ч/год",
+                "Минимум часов подачи за доступный фонд линии. "
+                "Без потерь на переналадки и ожидание. Проверьте график и буфер."))
     else:
         out.rows.append(_row(
             "Транспорт", "Развозка жидкого металла ковшами", None, None,

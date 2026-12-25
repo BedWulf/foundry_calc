@@ -22,7 +22,7 @@
      отделения, склады материалов — от тоннажей смесей, склад инструмента —
      от списочной численности рабочих (:mod:`core.workforce`).
 
-Эталонные формулы (методичка, раздел «Склады»):
+Расчётные формулы (методичка, раздел «Склады»):
     Qраз = Mгод / 365 · Tхран / kн ;  F = Q / (h · ρ · kисп)
 """
 from typing import Any, Dict, List, Optional
@@ -288,7 +288,7 @@ class WarehouseTab(QWidget):
             if req.storage_days:
                 short = req.title.replace("Склад ", "")
                 norm_parts.append(f"{short} — {req.storage_days:.0f} сут")
-        self._k_lbl.setText(("kн = 1.2 · " + "; ".join(norm_parts[:3]))
+        self._k_lbl.setText(("Оценка запаса по 365 суткам, делитель kн = 1.2 · " + "; ".join(norm_parts[:3]))
                             if norm_parts else "—")
 
         for r in results:

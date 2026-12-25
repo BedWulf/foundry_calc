@@ -51,6 +51,8 @@ def test_sch25_program_after_opening_and_editing(tmp_path):
         assert not any("РАСХОЖДЕНИЕ БАЛАНСА" in w for w in report.warnings)
         assert report.shift_rows[0]["demand"] == pytest.approx(380.16)
         assert report.shift_rows[1]["status"] == "deficit"
+        assert any(row["status"] == "deficit" and "без буфера" in row["stream"]
+                   for row in report.capacity_rows)
         tab = win.tabs["project_tab"]
         tab.spin_fresh.setValue(5)
         tab.spin_fresh.editingFinished.emit()
